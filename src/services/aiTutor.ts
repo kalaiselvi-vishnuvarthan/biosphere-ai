@@ -1,5 +1,6 @@
 import { HUMAN_BIOLOGY_DISCIPLINES } from '../data/humanBiologyCurriculum';
 import type { NEETQuestion } from '../types/neet';
+import { apiUrl, parseJsonResponse } from '../utils/api';
 import {
   visualisationCoordinator,
   type VisualisationPlan,
@@ -62,9 +63,9 @@ class AiTutorService {
 
   async checkStatus(): Promise<{ configured: boolean; model?: string }> {
     try {
-      const res = await fetch('/api/chat/status');
+      const res = await fetch(apiUrl('/api/chat/status'));
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonResponse<any>(res, '/api/chat/status');
         if (data.aiEngine) {
           this.serverConfigured = Boolean(data.aiEngine.configured);
           this.activeModel = data.aiEngine.primaryModel || this.activeModel;
@@ -128,7 +129,7 @@ Always provide rigorous scientific explanations, molecular mechanisms, physiolog
 
     // 2. Query Backend API (/api/chat/ask) — Powered directly by Gemini AI
     try {
-      const apiResp = await fetch('/api/chat/ask', {
+      const apiResp = await fetch(apiUrl('/api/chat/ask'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -141,7 +142,10 @@ Always provide rigorous scientific explanations, molecular mechanisms, physiolog
         }),
       });
 
-      const data = await apiResp.json().catch(() => null);
+      const data = await parseJsonResponse<any>(apiResp, '/api/chat/ask').catch((parseErr) => {
+        if (!apiResp.ok) return null;
+        throw parseErr;
+      });
 
       if (apiResp.ok && data?.success && data?.text) {
         this.serverConfigured = true;

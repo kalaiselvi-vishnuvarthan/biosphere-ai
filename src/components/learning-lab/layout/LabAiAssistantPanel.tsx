@@ -9,6 +9,7 @@ import {
 import { useSimulationEngine } from '../engine/SimulationEngineContext';
 import { ScientificMarkdown } from '../../common/ScientificMarkdown';
 import type { LabAiCommand } from '../../../data/learningLab/learningLabTypes';
+import { apiUrl, parseJsonResponse } from '../../../utils/api';
 
 interface ChatEntry {
   id: string;
@@ -242,7 +243,7 @@ export const LabAiAssistantPanel: React.FC = () => {
       };
 
       // Query existing backend Gemini AI API endpoint (/api/chat/ask)
-      const res = await fetch('/api/chat/ask', {
+      const res = await fetch(apiUrl('/api/chat/ask'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -257,7 +258,10 @@ export const LabAiAssistantPanel: React.FC = () => {
         })
       });
 
-      const data = await res.json().catch(() => null);
+      const data = await parseJsonResponse<any>(res, '/api/chat/ask').catch((parseErr) => {
+        if (!res.ok) return null;
+        throw parseErr;
+      });
 
       if (res.ok && data?.success && data?.text) {
         const { cleanedText, executedAction } = parseAndExecuteCommands(data.text, query);

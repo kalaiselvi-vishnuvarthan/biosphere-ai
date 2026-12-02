@@ -7,6 +7,8 @@
  * - Supports Guest Mode, Account Registration, Login, and Password Recovery
  */
 
+import { apiUrl, fetchApiJson, parseJsonResponse } from '../utils/api';
+
 export interface AuthUser {
   userId: string;
   email: string;
@@ -88,13 +90,12 @@ class AuthService {
         headers['Authorization'] = `Bearer ${token}`;
       }
 
-      const res = await fetch('/api/auth/me', {
+      const { response: res, data: json } = await fetchApiJson<any>('/api/auth/me', {
         headers,
         credentials: 'include',
       });
 
       if (res.ok) {
-        const json = await res.json();
         if (json.authenticated && json.user) {
           const user: AuthUser = {
             ...json.user,
@@ -146,12 +147,11 @@ class AuthService {
     confirmPassword: string;
   }): Promise<{ success: boolean; message?: string; error?: string; devNote?: string; devOtp?: string }> {
     try {
-      const res = await fetch('/api/auth/register/request-code', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/register/request-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
       if (!res.ok) {
         return { success: false, error: data.error || 'Registration failed.' };
       }
@@ -173,13 +173,12 @@ class AuthService {
         ? { email: payloadOrEmail, code: codeArg || '' }
         : payloadOrEmail;
 
-      const res = await fetch('/api/auth/register/verify-code', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/register/verify-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(body),
       });
-      const data = await res.json();
       if (!res.ok) {
         return { success: false, error: data.error || 'Verification failed.' };
       }
@@ -209,12 +208,11 @@ class AuthService {
    */
   async verifyRegistrationOtp(email: string, code: string): Promise<{ success: boolean; message?: string; error?: string }> {
     try {
-      const res = await fetch('/api/auth/register/verify-otp', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/register/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, code }),
       });
-      const data = await res.json();
       if (!res.ok) {
         return { success: false, error: data.error || 'Failed to verify OTP.' };
       }
@@ -229,12 +227,11 @@ class AuthService {
    */
   async resendCode(email: string, type: 'register' | 'password_reset' = 'register'): Promise<{ success: boolean; message?: string; error?: string; devOtp?: string }> {
     try {
-      const res = await fetch('/api/auth/resend-code', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/resend-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, type }),
       });
-      const data = await res.json();
       if (!res.ok) {
         return { success: false, error: data.error || 'Failed to resend code.' };
       }
@@ -250,7 +247,7 @@ class AuthService {
   async login(email: string, password: string): Promise<{ success: boolean; user?: AuthUser; error?: string; isPendingVerification?: boolean; email?: string }> {
     try {
       const trimmed = email.trim();
-      const res = await fetch('/api/auth/login', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -259,7 +256,6 @@ class AuthService {
           password,
         }),
       });
-      const data = await res.json();
       if (!res.ok) {
         return {
           success: false,
@@ -299,12 +295,12 @@ class AuthService {
    */
   async continueAsGuest(): Promise<{ success: boolean; user: AuthUser }> {
     try {
-      const res = await fetch('/api/auth/guest', {
+      const res = await fetch(apiUrl('/api/auth/guest'), {
         method: 'POST',
         credentials: 'include',
       });
       if (res.ok) {
-        const data = await res.json();
+        const data = await parseJsonResponse<any>(res, '/api/auth/guest');
         if (data.sessionToken) {
           localStorage.setItem(SESSION_TOKEN_KEY, data.sessionToken);
         }
@@ -340,12 +336,11 @@ class AuthService {
    */
   async requestPasswordReset(email: string): Promise<{ success: boolean; message: string; error?: string; devOtp?: string }> {
     try {
-      const res = await fetch('/api/auth/forgot-password/request-code', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/forgot-password/request-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
       });
-      const data = await res.json();
       if (!res.ok) {
         return { success: false, message: '', error: data.error || 'Failed to request reset.' };
       }
@@ -360,12 +355,11 @@ class AuthService {
    */
   async verifyPasswordResetOtp(email: string, code: string): Promise<{ success: boolean; message?: string; error?: string }> {
     try {
-      const res = await fetch('/api/auth/forgot-password/verify-otp', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/forgot-password/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, code }),
       });
-      const data = await res.json();
       if (!res.ok) {
         return { success: false, error: data.error || 'Failed to verify reset OTP.' };
       }
@@ -385,12 +379,11 @@ class AuthService {
     confirmNewPassword: string;
   }): Promise<{ success: boolean; message?: string; error?: string }> {
     try {
-      const res = await fetch('/api/auth/forgot-password/verify-and-reset', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/forgot-password/verify-and-reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
       if (!res.ok) {
         return { success: false, error: data.error || 'Password reset failed.' };
       }
@@ -406,7 +399,7 @@ class AuthService {
   async logout(): Promise<void> {
     try {
       const token = localStorage.getItem(SESSION_TOKEN_KEY);
-      await fetch('/api/auth/logout', {
+      await fetch(apiUrl('/api/auth/logout'), {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         credentials: 'include',
@@ -460,7 +453,7 @@ class AuthService {
 
   async switchAccount(saved: SavedAccount): Promise<boolean> {
     try {
-      const res = await fetch('/api/auth/switch-account', {
+      const { response: res, data } = await fetchApiJson<any>('/api/auth/switch-account', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -469,8 +462,6 @@ class AuthService {
           email: saved.user.email,
         }),
       });
-
-      const data = await res.json();
       if (res.ok && data.success && data.user) {
         if (data.sessionToken) {
           localStorage.setItem(SESSION_TOKEN_KEY, data.sessionToken);

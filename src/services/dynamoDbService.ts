@@ -10,6 +10,7 @@
 import type { QuizAttempt } from '../types/neet';
 import type { UserProfile } from './supabase';
 import type { DynamoDbStatusResponse } from '../types/databaseArchitecture';
+import { apiUrl, parseJsonResponse } from '../utils/api';
 
 const LOCAL_STORAGE_KEY = 'biosphere_user_progress_v1';
 
@@ -21,11 +22,11 @@ class DynamoDbService {
    */
   async checkConnectionStatus(): Promise<DynamoDbStatusResponse> {
     try {
-      const res = await fetch('/api/db/status');
+      const res = await fetch(apiUrl('/api/db/status'));
       if (!res.ok) {
         throw new Error(`HTTP error ${res.status}`);
       }
-      const data = await res.json();
+      const data = await parseJsonResponse<any>(res, '/api/db/status');
       const db1 = data.architecture?.database1_DynamoDB?.details;
       this.cachedStatus = db1 || {
         connected: false,
@@ -101,9 +102,9 @@ class DynamoDbService {
 
     // 2. Try fetching from DynamoDB backend
     try {
-      const res = await fetch(`/api/user/profile/${userId}`);
+      const res = await fetch(apiUrl(`/api/user/profile/${encodeURIComponent(userId)}`));
       if (res.ok) {
-        const json = await res.json();
+        const json = await parseJsonResponse<any>(res, `/api/user/profile/${userId}`);
         if (json.success && json.profile) {
           const merged: UserProfile = {
             ...localProfile,
@@ -128,7 +129,7 @@ class DynamoDbService {
     this.saveLocalProfile(profile);
 
     try {
-      await fetch('/api/user/profile', {
+      await fetch(apiUrl('/api/user/profile'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(profile),
@@ -149,7 +150,7 @@ class DynamoDbService {
     await this.saveProfile(profile);
 
     try {
-      await fetch('/api/user/quiz-attempt', {
+      await fetch(apiUrl('/api/user/quiz-attempt'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId, attempt }),

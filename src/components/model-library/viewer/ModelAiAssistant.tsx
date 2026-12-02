@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Sparkles, Send, Bot, User, RefreshCw, ChevronDown, ChevronUp, BookOpen } from 'lucide-react';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
+import { apiUrl, parseJsonResponse } from '../../../utils/api';
 
 interface ModelAiAssistantProps {
   modelId: string;
@@ -136,7 +137,7 @@ export const ModelAiAssistant: React.FC<ModelAiAssistantProps> = ({
     setLoading(true);
 
     try {
-      const response = await fetch('/api/chat/ask', {
+      const response = await fetch(apiUrl('/api/chat/ask'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -163,7 +164,7 @@ export const ModelAiAssistant: React.FC<ModelAiAssistantProps> = ({
         throw new Error(`HTTP error ${response.status}`);
       }
 
-      const data = await response.json();
+      const data = await parseJsonResponse<any>(response, '/api/chat/ask');
       const tutorMsg: ChatMessage = {
         id: `tutor-${Date.now()}`,
         sender: 'tutor',

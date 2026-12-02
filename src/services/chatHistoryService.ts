@@ -5,6 +5,8 @@
  * to persist, retrieve, resume, and manage user conversations.
  */
 
+import { apiUrl, parseJsonResponse } from '../utils/api';
+
 export interface SavedConversationSummary {
   conversationId: string;
   userId: string;
@@ -49,14 +51,18 @@ class ChatHistoryService {
    */
   async listConversations(): Promise<SavedConversationSummary[]> {
     try {
-      const res = await fetch('/api/chat/conversations', {
+      const res = await fetch(apiUrl('/api/chat/conversations'), {
         headers: this.getAuthHeaders(),
         credentials: 'include',
       });
 
+      const data = await parseJsonResponse<any>(res, '/api/chat/conversations').catch((parseErr) => {
+        if (!res.ok) return {};
+        throw parseErr;
+      });
+
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        const message = err.error || (res.status === 401 
+        const message = data.error || (res.status === 401 
           ? 'Sign in required to view chat history.'
           : res.status === 403
           ? 'Chat history is available for registered users.'
@@ -68,7 +74,6 @@ class ChatHistoryService {
         throw errorObj;
       }
 
-      const data = await res.json();
       return data.conversations || [];
     } catch (err: any) {
       console.warn('[ChatHistoryService] listConversations warning:', err.message);
@@ -81,18 +86,21 @@ class ChatHistoryService {
    */
   async getConversation(conversationId: string): Promise<{ conversation: SavedConversationSummary; messages: SavedMessage[] } | null> {
     try {
-      const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}`, {
+      const endpoint = `/api/chat/conversations/${encodeURIComponent(conversationId)}`;
+      const res = await fetch(apiUrl(endpoint), {
         headers: this.getAuthHeaders(),
         credentials: 'include',
       });
 
       if (res.status === 404) return null;
+      const data = await parseJsonResponse<any>(res, endpoint).catch((parseErr) => {
+        if (!res.ok) return {};
+        throw parseErr;
+      });
       if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.error || `Failed to load conversation (status ${res.status})`);
+        throw new Error(data.error || `Failed to load conversation (status ${res.status})`);
       }
 
-      const data = await res.json();
       return {
         conversation: data.conversation,
         messages: data.messages || [],
@@ -116,19 +124,21 @@ class ChatHistoryService {
       metadata?: any;
     };
   }): Promise<SavedConversationSummary> {
-    const res = await fetch('/api/chat/conversations', {
+    const res = await fetch(apiUrl('/api/chat/conversations'), {
       method: 'POST',
       headers: this.getAuthHeaders(),
       credentials: 'include',
       body: JSON.stringify(params),
     });
 
+    const data = await parseJsonResponse<any>(res, '/api/chat/conversations').catch((parseErr) => {
+      if (!res.ok) return {};
+      throw parseErr;
+    });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to create conversation on database');
+      throw new Error(data.error || 'Failed to create conversation on database');
     }
 
-    const data = await res.json();
     return data.conversation;
   }
 
@@ -141,19 +151,22 @@ class ChatHistoryService {
     content: string;
     metadata?: any;
   }): Promise<SavedMessage> {
-    const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}/messages`, {
+    const endpoint = `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages`;
+    const res = await fetch(apiUrl(endpoint), {
       method: 'POST',
       headers: this.getAuthHeaders(),
       credentials: 'include',
       body: JSON.stringify(message),
     });
 
+    const data = await parseJsonResponse<any>(res, endpoint).catch((parseErr) => {
+      if (!res.ok) return {};
+      throw parseErr;
+    });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to append message');
+      throw new Error(data.error || 'Failed to append message');
     }
 
-    const data = await res.json();
     return data.message;
   }
 
@@ -161,19 +174,22 @@ class ChatHistoryService {
    * Update conversation title
    */
   async updateTitle(conversationId: string, title: string): Promise<SavedConversationSummary> {
-    const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}`, {
+    const endpoint = `/api/chat/conversations/${encodeURIComponent(conversationId)}`;
+    const res = await fetch(apiUrl(endpoint), {
       method: 'PATCH',
       headers: this.getAuthHeaders(),
       credentials: 'include',
       body: JSON.stringify({ title }),
     });
 
+    const data = await parseJsonResponse<any>(res, endpoint).catch((parseErr) => {
+      if (!res.ok) return {};
+      throw parseErr;
+    });
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Failed to update conversation title');
+      throw new Error(data.error || 'Failed to update conversation title');
     }
 
-    const data = await res.json();
     return data.conversation;
   }
 
@@ -181,14 +197,15 @@ class ChatHistoryService {
    * Delete conversation and all its messages
    */
   async deleteConversation(conversationId: string): Promise<boolean> {
-    const res = await fetch(`/api/chat/conversations/${encodeURIComponent(conversationId)}`, {
+    const endpoint = `/api/chat/conversations/${encodeURIComponent(conversationId)}`;
+    const res = await fetch(apiUrl(endpoint), {
       method: 'DELETE',
       headers: this.getAuthHeaders(),
       credentials: 'include',
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
+      const err = await parseJsonResponse<any>(res, endpoint).catch(() => ({}));
       throw new Error(err.error || 'Failed to delete conversation');
     }
 
@@ -200,7 +217,7 @@ class ChatHistoryService {
    */
   async submitFeedback(conversationId: string, messageId: string, rating: 'positive' | 'negative', comment?: string) {
     try {
-      const res = await fetch('/api/chat/feedback', {
+      const res = await fetch(apiUrl('/api/chat/feedback'), {
         method: 'POST',
         headers: this.getAuthHeaders(),
         credentials: 'include',

@@ -1,16 +1,30 @@
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.join(__dirname, 'data');
+const BUNDLED_DATA_DIR = path.join(__dirname, 'data');
+const BUNDLED_STORE_FILE = path.join(BUNDLED_DATA_DIR, 'authStore.json');
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+  process.env.VERCEL_ENV ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+const DATA_DIR = IS_SERVERLESS
+  ? path.join(os.tmpdir(), 'biosphere-data')
+  : BUNDLED_DATA_DIR;
 const STORE_FILE = path.join(DATA_DIR, 'authStore.json');
 
-// Ensure directory exists
-if (!fs.existsSync(DATA_DIR)) {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+// Ensure writable directory exists (on Vercel serverless, only /tmp is writable)
+try {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+} catch (err) {
+  console.warn('[BioSphere AI LocalStore] Could not create data dir:', err.message);
 }
 
 function initialData() {
@@ -70,33 +84,47 @@ function ensureBackfillShards() {
   }
 }
 
+let memoryHydrated = false;
+
 function loadStore() {
   try {
-    if (fs.existsSync(STORE_FILE)) {
-      const raw = fs.readFileSync(STORE_FILE, 'utf8');
+    const sourceFile = fs.existsSync(STORE_FILE)
+      ? STORE_FILE
+      : (IS_SERVERLESS && fs.existsSync(BUNDLED_STORE_FILE) ? BUNDLED_STORE_FILE : null);
+
+    if (sourceFile) {
+      const raw = fs.readFileSync(sourceFile, 'utf8');
       store = JSON.parse(raw);
       if (!store.users) store.users = {};
       if (!store.identities) store.identities = {};
       if (!store.verifications) store.verifications = {};
       if (!store.sessions) store.sessions = {};
+      memoryHydrated = true;
       ensureBackfillShards();
-    } else {
+    } else if (!memoryHydrated) {
       store = initialData();
+      memoryHydrated = true;
       saveStore();
     }
   } catch (err) {
     console.error('[BioSphere AI LocalStore] Error loading local store, initializing fresh:', err.message);
-    store = initialData();
+    if (!memoryHydrated) {
+      store = initialData();
+      memoryHydrated = true;
+    }
   }
 }
 
 function saveStore() {
   try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
     const tempFile = `${STORE_FILE}.tmp.${Date.now()}`;
     fs.writeFileSync(tempFile, JSON.stringify(store, null, 2), 'utf8');
     fs.renameSync(tempFile, STORE_FILE);
   } catch (err) {
-    console.error('[BioSphere AI LocalStore] Error saving local store:', err.message);
+    console.warn('[BioSphere AI LocalStore] Non-fatal save warning (using in-memory store):', err.message);
   }
 }
 
