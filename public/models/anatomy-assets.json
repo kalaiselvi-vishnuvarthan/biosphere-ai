@@ -1,0 +1,755 @@
+{
+  "manifestVersion": "2.0.0",
+  "lastUpdated": "2026-11-01T16:21:58.909Z",
+  "description": "BioSphere AI Verified Anatomical Asset Manifest for Male and Female Models",
+  "models": {
+    "male": {
+      "id": "male-reference-atlas",
+      "name": "BioSphere Male Reference Anatomy Atlas",
+      "sex": "male",
+      "sources": [
+        {
+          "name": "BodyParts3D",
+          "url": "https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html",
+          "license": "CC BY 4.0 International",
+          "attribution": "BodyParts3D, © Database Center for Life Science (DBCLS)"
+        },
+        {
+          "name": "Z-Anatomy",
+          "url": "https://github.com/Z-Anatomy/Models-of-human-anatomy",
+          "license": "CC BY-SA 4.0",
+          "attribution": "Z-Anatomy contributors, Models of human anatomy"
+        },
+        {
+          "name": "NIH 3D Male Vasculature (3DPX-020997)",
+          "url": "https://3d.nih.gov/entries/3DPX-020997",
+          "license": "CC BY 4.0",
+          "attribution": "NIH 3D Print Exchange / Human Reference Atlas"
+        },
+        {
+          "name": "NIH 3D Male Heart (3DPX-021000)",
+          "url": "https://3d.nih.gov/entries/3DPX-021000",
+          "license": "CC BY 4.0",
+          "attribution": "NIH 3D Print Exchange / Human Reference Atlas"
+        }
+      ],
+      "manifestPath": "public/models/atlas.json",
+      "binaryChunks": [
+        "public/models/body-0.bin",
+        "public/models/body-1.bin",
+        "public/models/body-2.bin",
+        "public/models/body-3.bin",
+        "public/models/body-4.bin",
+        "public/models/body-5.bin",
+        "public/models/body-6.bin",
+        "public/models/body-7.bin",
+        "public/models/body-8.bin",
+        "public/models/body-9.bin",
+        "public/models/body-10.bin",
+        "public/models/body-11.bin",
+        "public/models/body-12.bin",
+        "public/models/body-13.bin",
+        "public/models/body-14.bin"
+      ],
+      "coordinateSystem": {
+        "origin": "Feet on ground plane (Y=0, centered at X=0, Z=0)",
+        "units": "meters",
+        "handedness": "right-handed",
+        "upAxis": "+Y",
+        "frontAxis": "+Z",
+        "leftAxis": "+X",
+        "bounds": {
+          "min": [
+            -0.334,
+            0,
+            -0.145
+          ],
+          "max": [
+            0.333,
+            1.73,
+            0.147
+          ]
+        }
+      },
+      "metrics": {
+        "totalParts": 2234,
+        "totalConcepts": 3432,
+        "totalBinaryChunks": 15,
+        "totalCirculatoryMeshes": 1066
+      },
+      "systems": {
+        "skeletal": {
+          "name": "skeletal",
+          "partCount": 296,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1252",
+            "FJ1253",
+            "FJ1254",
+            "FJ1255",
+            "FJ1256",
+            "FJ1257",
+            "FJ1258",
+            "FJ1259",
+            "FJ1260",
+            "FJ1261"
+          ],
+          "missingStructures": [
+            "Some sesamoid bones of distal digits"
+          ],
+          "hasGeometry": true
+        },
+        "sensory": {
+          "name": "sensory",
+          "partCount": 45,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1282",
+            "FJ1285",
+            "FJ1286",
+            "FJ1287",
+            "FJ1289",
+            "FJ1291",
+            "FJ1297",
+            "FJ1298",
+            "FJ1299",
+            "FJ1301"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "nervous": {
+          "name": "nervous",
+          "partCount": 139,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1283",
+            "FJ1288",
+            "FJ1290",
+            "FJ1293",
+            "FJ1296",
+            "FJ1300",
+            "FJ1310",
+            "FJ1311",
+            "FJ1312",
+            "FJ1313"
+          ],
+          "missingStructures": [
+            "Microscopic cutaneous nerve endings"
+          ],
+          "hasGeometry": true
+        },
+        "connective": {
+          "name": "connective",
+          "partCount": 40,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1284",
+            "FJ1292",
+            "FJ1329",
+            "FJ1334",
+            "FJ1335",
+            "FJ1343",
+            "FJ1380",
+            "FJ1392",
+            "FJ1392M",
+            "FJ1405"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "muscular": {
+          "name": "muscular",
+          "partCount": 402,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1294",
+            "FJ1295",
+            "FJ1304",
+            "FJ1306",
+            "FJ1308",
+            "FJ1322",
+            "FJ1323",
+            "FJ1345",
+            "FJ1346",
+            "FJ1355"
+          ],
+          "missingStructures": [
+            "Deep intrinsic micro-muscles of foot"
+          ],
+          "hasGeometry": true
+        },
+        "arterial": {
+          "name": "arterial",
+          "partCount": 639,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1654",
+            "FJ1654M",
+            "FJ1655",
+            "FJ1656",
+            "FJ1656M",
+            "FJ1657",
+            "FJ1657M",
+            "FJ1658",
+            "FJ1658M",
+            "FJ1659"
+          ],
+          "missingStructures": [
+            "Microscopic capillary beds (represented at educational vessel level)"
+          ],
+          "hasGeometry": true
+        },
+        "cardiac": {
+          "name": "cardiac",
+          "partCount": 23,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1730",
+            "FJ1731",
+            "FJ1752",
+            "FJ1767",
+            "FJ1814",
+            "FJ2417",
+            "FJ2420",
+            "FJ2421",
+            "FJ2422",
+            "FJ2423"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "endocrine": {
+          "name": "endocrine",
+          "partCount": 4,
+          "status": "partial",
+          "structureIdsSample": [
+            "FJ1795",
+            "FJ1796",
+            "FJ3129",
+            "FJ3130"
+          ],
+          "missingStructures": [
+            "Parathyroid glands",
+            "Islets of Langerhans (microscopic)"
+          ],
+          "hasGeometry": true
+        },
+        "venous": {
+          "name": "venous",
+          "partCount": 404,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1853",
+            "FJ1858",
+            "FJ1867",
+            "FJ1893",
+            "FJ1913",
+            "FJ1914",
+            "FJ1981",
+            "FJ1985",
+            "FJ1986",
+            "FJ1987"
+          ],
+          "missingStructures": [
+            "Microscopic venules"
+          ],
+          "hasGeometry": true
+        },
+        "digestive": {
+          "name": "digestive",
+          "partCount": 97,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ1883",
+            "FJ1895",
+            "FJ1896",
+            "FJ2563",
+            "FJ2564",
+            "FJ2565",
+            "FJ2566",
+            "FJ2567",
+            "FJ2568",
+            "FJ2569"
+          ],
+          "missingStructures": [
+            "Anal sphincter sub-layers"
+          ],
+          "hasGeometry": true
+        },
+        "respiratory": {
+          "name": "respiratory",
+          "partCount": 119,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ2441",
+            "FJ2442",
+            "FJ2443",
+            "FJ2444",
+            "FJ2445",
+            "FJ2446",
+            "FJ2447",
+            "FJ2448",
+            "FJ2449",
+            "FJ2450"
+          ],
+          "missingStructures": [
+            "Alveolar sacs (microscopic level)"
+          ],
+          "hasGeometry": true
+        },
+        "lymphatic": {
+          "name": "lymphatic",
+          "partCount": 3,
+          "status": "partial",
+          "structureIdsSample": [
+            "FJ2561",
+            "FJ3150",
+            "FJ3151"
+          ],
+          "missingStructures": [
+            "Peripheral lymphatic vessel network",
+            "Diffuse lymph nodes (represented by spleen, thymus)"
+          ],
+          "hasGeometry": true
+        },
+        "integumentary": {
+          "name": "integumentary",
+          "partCount": 5,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ2810",
+            "FJ2812",
+            "FJ2813",
+            "FJ2814",
+            "FJ2815"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "reproductive": {
+          "name": "reproductive",
+          "partCount": 12,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ3132",
+            "FJ3133",
+            "FJ3134",
+            "FJ3135",
+            "FJ3136",
+            "FJ3137",
+            "FJ3138",
+            "FJ3139",
+            "FJ3140",
+            "FJ3141"
+          ],
+          "missingStructures": [
+            "Ejaculatory duct micro-canals"
+          ],
+          "hasGeometry": true
+        },
+        "urinary": {
+          "name": "urinary",
+          "partCount": 6,
+          "status": "complete",
+          "structureIdsSample": [
+            "FJ3144",
+            "FJ3145",
+            "FJ3146",
+            "FJ3147",
+            "FJ3148",
+            "FJ3149"
+          ],
+          "missingStructures": [
+            "Microscopic nephrons"
+          ],
+          "hasGeometry": true
+        }
+      },
+      "integrationStatus": "VERIFIED_ACTIVE"
+    },
+    "female": {
+      "id": "female-reference-atlas",
+      "name": "BioSphere Female Reference Anatomy Atlas (HuBMAP v1.5 / NIH Visible Human Female)",
+      "sex": "female",
+      "sources": [
+        {
+          "name": "HuBMAP 3D Reference Organ Set for Female v1.5",
+          "url": "https://lod.humanatlas.io/ref-organ/united-female/v1.5",
+          "license": "CC BY 4.0 International",
+          "attribution": "Kristen Browne & Heidi Schlehlein, Human Reference Atlas / HuBMAP / NIH Visible Human Female (2023)"
+        },
+        {
+          "name": "NIH 3D — Body, Female (Entry 20992)",
+          "url": "https://3d.nih.gov/entries/20992",
+          "license": "CC BY 4.0 International",
+          "attribution": "National Institutes of Health (NIH 3D) / HuBMAP hra-reference-organ-united-female-v1.5.glb"
+        },
+        {
+          "name": "NIH 3D — Skin, Female (Entry 20986)",
+          "url": "https://3d.nih.gov/entries/20986",
+          "license": "CC BY 4.0 International",
+          "attribution": "National Institutes of Health (NIH 3D) / HuBMAP hra-reference-organ-skin-female-v1.3.glb"
+        },
+        {
+          "name": "NIH 3D — Female Pelvis & Skeletal References (3DPX-020984, 15843, 16666)",
+          "url": "https://3d.nih.gov/entries/3DPX-020984",
+          "license": "CC BY 4.0 International",
+          "attribution": "National Institutes of Health (NIH 3D)"
+        },
+        {
+          "name": "NIH 3D — Female Reproductive & Mammary Anatomy (3DPX-020964, 20978)",
+          "url": "https://3d.nih.gov/entries/20978",
+          "license": "CC BY 4.0 International",
+          "attribution": "National Institutes of Health (NIH 3D) / HuBMAP"
+        },
+        {
+          "name": "Allen Institute Female Brain Atlas",
+          "url": "https://atlas.brain-map.org/",
+          "license": "Allen Institute Terms of Use (Open Access)",
+          "attribution": "Allen Institute for Brain Science"
+        },
+        {
+          "name": "Femora Atlas (Verified Female Reference GLB)",
+          "url": "https://github.com/zer01dollars/female-body-atlas",
+          "license": "CC BY 4.0 International",
+          "attribution": "Femora Atlas reference integration"
+        }
+      ],
+      "manifestPath": "public/models/female-atlas.json",
+      "modelFile": "public/models/female-atlas.glb",
+      "binaryChunks": [],
+      "coordinateSystem": {
+        "origin": "Feet on ground plane (Y=0, centered at X=0, Z=0)",
+        "units": "meters",
+        "handedness": "right-handed",
+        "upAxis": "+Y",
+        "frontAxis": "+Z",
+        "leftAxis": "+X",
+        "bounds": {
+          "min": [
+            -0.331,
+            0,
+            -0.123
+          ],
+          "max": [
+            0.331,
+            1.653,
+            0.234
+          ]
+        },
+        "femaleProportions": {
+          "heightMeters": 1.671,
+          "breastApexCoordinates": {
+            "left": [
+              0.095,
+              1.205,
+              0.115
+            ],
+            "right": [
+              -0.105,
+              1.205,
+              0.115
+            ]
+          },
+          "waistToHipRatio": 0.65
+        }
+      },
+      "metrics": {
+        "totalParts": 888,
+        "totalConcepts": 888,
+        "totalBinaryChunks": 0,
+        "modelFormat": "GLB (Meshopt compressed)",
+        "totalCirculatoryMeshes": 114
+      },
+      "systems": {
+        "integumentary": {
+          "name": "integumentary",
+          "partCount": 1,
+          "status": "complete",
+          "structureIdsSample": [
+            "female_skin"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "mammary": {
+          "name": "mammary",
+          "partCount": 16,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_fat_L",
+            "VH_F_areolar_tubercles_L",
+            "VH_F_nipple_L",
+            "VH_F_areola_L",
+            "VH_F_mammary_lobes_L",
+            "VH_F_main_lactiferous_ducts_L",
+            "VH_F_main_lactiferous_sinuses_L",
+            "VH_F_suspensory_ligaments_L",
+            "VH_F_fat_R",
+            "VH_F_areolar_tubercles_R"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "nervous": {
+          "name": "nervous",
+          "partCount": 364,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_fovea_R",
+            "VH_F_macula_lutea_R",
+            "VH_F_optic_disc_R",
+            "VH_F_palpebral_conjunctiva_of_right_upper_eyelid",
+            "VH_F_palpebral_conjunctiva_of_right_lower_eyelid",
+            "VH_F_sclera_R",
+            "VH_F_optic_choroid_R",
+            "VH_F_pupil_R",
+            "VH_F_ciliary_processes_R",
+            "VH_F_suspensory_ligament_of_lens_R"
+          ],
+          "missingStructures": [
+            "Peripheral brachial/lumbar plexus branches"
+          ],
+          "hasGeometry": true
+        },
+        "sensory": {
+          "name": "sensory",
+          "partCount": 4,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_retina_R_1",
+            "VH_F_ciliary_body_R_1",
+            "VH_F_retina_L_1",
+            "VH_F_ciliary_body_L_1"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "muscular": {
+          "name": "muscular",
+          "partCount": 22,
+          "status": "partial",
+          "structureIdsSample": [
+            "VH_F_medial_rectus_extraocular_muscle_L",
+            "VH_F_inferior_rectus_extraocular_muscle_L",
+            "VH_F_superior_rectus_extraocular_muscle_L",
+            "VH_F_inferior_oblique_extraocular_muscle_L",
+            "VH_F_lateral_rectus_extraocular_muscle_L",
+            "VH_F_superior_oblique_extraocular_muscle_L",
+            "VH_F_medial_rectus_extraocular_muscle_R",
+            "VH_F_inferior_rectus_extraocular_muscle_R",
+            "VH_F_superior_rectus_extraocular_muscle_R",
+            "VH_F_inferior_oblique_extraocular_muscle_R"
+          ],
+          "missingStructures": [
+            "Superficial arm muscles",
+            "Lower leg calf muscles (not isolated in HuBMAP v1.5 organ assembly)"
+          ],
+          "hasGeometry": true
+        },
+        "pregnancy": {
+          "name": "pregnancy",
+          "partCount": 8,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_basal_plate",
+            "VH_F_chorionic_plate",
+            "VH_F_placenta_vessels",
+            "VH_F_amnion",
+            "VH_F_umbilical_cord",
+            "VH_F_umbilical_artery_1",
+            "VH_F_umbilical_artery_2",
+            "VH_F_umbilical_vein"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "reproductive": {
+          "name": "reproductive",
+          "partCount": 38,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_cervicovaginal_junction",
+            "VH_F_vagina_1",
+            "VH_F_ampulla_of_uterine_tube_R",
+            "VH_F_isthmus_of_fallopian_tube_R",
+            "VH_F_fibria_of_uterine_tube_R",
+            "VH_F_uterine_tube_infundibulum_R",
+            "VH_F_uterine_tube_infundibulum_L",
+            "VH_F_fibria_of_uterine_tube_L",
+            "VH_F_isthmus_of_fallopian_tube_L",
+            "VH_F_ampulla_of_uterine_tube_L"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "digestive": {
+          "name": "digestive",
+          "partCount": 61,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_palatine_tonsil_L",
+            "VH_F_palatine_tonsil_R",
+            "VH_F_hepatic_flexure_of_colon",
+            "VH_F_transverse_colon",
+            "VH_F_ascending_colon",
+            "VH_F_vermiform_appendix",
+            "VH_F_descending_colon",
+            "VH_F_caecum",
+            "VH_F_rectum",
+            "VH_F_sigmoid_colon"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "cardiac": {
+          "name": "cardiac",
+          "partCount": 16,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_ileocecal_valve",
+            "VH_F_interventricular_septum",
+            "VH_F_left_cardiac_atrium",
+            "VH_F_left_ventricle",
+            "VH_F_right_cardiac_atrium",
+            "VH_F_right_ventricle",
+            "VH_F_aortic_valve",
+            "VH_F_pulmonary_valve",
+            "VH_F_mitral_valve",
+            "VH_F_tricuspid_valve"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "urinary": {
+          "name": "urinary",
+          "partCount": 86,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_kidney_capsule_L",
+            "VH_F_hilum_of_kidney_L",
+            "VH_F_renal_papilla_L_a",
+            "VH_F_renal_papilla_L_b",
+            "VH_F_renal_papilla_L_c",
+            "VH_F_renal_papilla_L_d",
+            "VH_F_renal_papilla_L_e",
+            "VH_F_renal_papilla_L_f",
+            "VH_F_renal_papilla_L_g",
+            "VH_F_renal_papilla_L_h"
+          ],
+          "missingStructures": [],
+          "hasGeometry": true
+        },
+        "arterial": {
+          "name": "arterial",
+          "partCount": 44,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_left_uterine_artery",
+            "VH_F_right_uterine_artery",
+            "VH_F_opthalmic_artery_L",
+            "VH_F_opthalmic_artery_R",
+            "VH_F_right_renal_artery",
+            "VH_F_left_renal_artery",
+            "VH_F_left_colic_artery",
+            "VH_F_right_colic_artery",
+            "VH_F_ileocolic_artery",
+            "VH_F_middle_colic_artery"
+          ],
+          "missingStructures": [
+            "Distal digital arterioles"
+          ],
+          "hasGeometry": true
+        },
+        "venous": {
+          "name": "venous",
+          "partCount": 54,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_left_uterine_vein",
+            "VH_F_right_uterine_vein",
+            "VH_F_ophthalmic_vein_L",
+            "VH_F_superior_ophthalmic_vein_L",
+            "VH_F_inferior_ophthalmic_vein_L",
+            "VH_F_ophthalmic_vein_R",
+            "VH_F_superior_ophthalmic_vein_R",
+            "VH_F_inferior_ophthalmic_vein_R",
+            "VH_F_left_renal_vein",
+            "VH_F_right_renal_vein"
+          ],
+          "missingStructures": [
+            "Superficial distal venules"
+          ],
+          "hasGeometry": true
+        },
+        "respiratory": {
+          "name": "respiratory",
+          "partCount": 63,
+          "status": "complete",
+          "structureIdsSample": [
+            "VH_F_hilum_L",
+            "VH_F_hilum_upper_L",
+            "VH_F_lingula_superior_bronchopulmonary_segment",
+            "VH_F_left_anterior_bronchopulmonary_segment",
+            "VH_F_left_apical_bronchopulmonary_segment",
+            "VH_F_left_posterior_bronchopulmonary_segment",
+            "VH_F_lingula_inferior_bronchopulmonary_segment",
+            "VH_F_left_superior_bronchopulmonary_segment",
+            "VH_F_left_posterior_basal_bronchopulmonary_segment",
+            "VH_F_left_anterior_basal_bronchopulmonary_segment"
+          ],
+          "missingStructures": [
+            "Larynx / vocal folds (HuBMAP model includes trachea, bronchi, and bilateral lungs)"
+          ],
+          "hasGeometry": true
+        },
+        "skeletal": {
+          "name": "skeletal",
+          "partCount": 98,
+          "status": "partial",
+          "structureIdsSample": [
+            "VH_F_arytenoid_cartilage_R",
+            "VH_F_arytenoid_cartilage_L",
+            "VH_F_epiglotic_cartilage",
+            "VH_F_cricoid_cartilage",
+            "VH_F_thyroid_cartilage",
+            "VH_F_corniculate_cartilage_L",
+            "VH_F_corniculate_cartilage_R",
+            "VH_F_sacrum",
+            "VH_F_coccyx",
+            "VH_F_pubis_spongy_bone_L"
+          ],
+          "missingStructures": [
+            "Cranial vault bones",
+            "Upper extremity bones",
+            "Distal foot phalanges (HuBMAP female reference focused on axial spine, pelvic girdle, femur, and knee)"
+          ],
+          "hasGeometry": true
+        },
+        "lymphatic": {
+          "name": "lymphatic",
+          "partCount": 13,
+          "status": "partial",
+          "structureIdsSample": [
+            "VH_F_gastric_surface_of_spleen",
+            "VH_F_diaphragmatic_surface_of_spleen",
+            "VH_F_colic_surface_of_spleen",
+            "VH_F_hilum_of_spleen",
+            "VH_F_renal_surface_of_spleen",
+            "VH_F_thymus_lobe_L",
+            "VH_F_thymus_lobe_R",
+            "Yao_afferent_lymphatic_vessel",
+            "Yao_capsule_of_lymph_node",
+            "Yao_follicles"
+          ],
+          "missingStructures": [
+            "Peripheral lymphatic vessels"
+          ],
+          "hasGeometry": true
+        }
+      },
+      "integrationStatus": "VERIFIED_ACTIVE"
+    }
+  }
+}

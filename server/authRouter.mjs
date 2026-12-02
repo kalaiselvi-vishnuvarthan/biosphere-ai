@@ -1,0 +1,923 @@
+import express from 'express';
+import {
+  normalizeEmail,
+  validateRegistrationInput,
+  generateVerificationCode,
+  hashCode,
+  hashPassword,
+  comparePassword,
+  isEmailAvailable,
+  storeVerificationCode,
+  getVerificationCodeRecord,
+  invalidateVerificationCode,
+  incrementVerificationAttempts,
+  createUserWithIdentities,
+  findUserByIdentifier,
+  findUserById,
+  updateUserPassword,
+  createSession,
+  getSession,
+  deleteSession,
+  revokeAllUserSessions,
+  generateSessionId,
+  checkRateLimit,
+  checkDynamoHealth,
+  markVerificationCodeVerified,
+} from './authDynamo.mjs';
+import { sendVerificationEmail, verifyMailConnection, isGmailConfigured } from './mailer.mjs';
+
+export const authRouter = express.Router();
+
+const COOKIE_NAME = 'biosphere_session';
+const COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === 'production',
+  sameSite: 'lax',
+  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
+  path: '/',
+};
+
+/**
+ * Extract session ID from Authorization Bearer header (explicit client token)
+ * or fallback to HttpOnly cookie
+ */
+function extractSessionId(req) {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const token = authHeader.substring(7).trim();
+    if (token) return token;
+  }
+  if (req.cookies && req.cookies[COOKIE_NAME]) {
+    return req.cookies[COOKIE_NAME];
+  }
+  return null;
+}
+
+/**
+ * GET /api/auth/status
+ * Real health & connectivity status of DynamoDB and Gmail SMTP
+ */
+authRouter.get('/status', async (req, res) => {
+  try {
+    const mailCheck = await verifyMailConnection();
+    const dynamoCheck = await checkDynamoHealth();
+
+    res.json({
+      success: true,
+      authMode: 'DYNAMODB_AND_GMAIL',
+      dynamoDb: dynamoCheck,
+      gmail: {
+        configured: isGmailConfigured(),
+        status: mailCheck.status,
+        sender: mailCheck.sender || null,
+        message: mailCheck.message || mailCheck.error,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/auth/check-username (Legacy compatibility: always available)
+ */
+authRouter.post('/check-username', (req, res) => {
+  res.json({ available: true, message: 'Username is not required.' });
+});
+
+/**
+ * POST /api/auth/register/request-code
+ * Validate registration details and dispatch 6-digit OTP via Gmail SMTP
+ */
+authRouter.post('/register/request-code', async (req, res) => {
+  const clientIp = req.ip || req.headers['x-forwarded-for'] || 'unknown';
+  const rateKey = `reg_req:${clientIp}`;
+  const rate = checkRateLimit(rateKey, 6, 60000); // 6 attempts per minute
+  if (!rate.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Too many registration attempts. Please wait ${rate.retryAfterSeconds} seconds.`,
+    });
+  }
+
+  const { fullName, email, password, confirmPassword } = req.body;
+
+  const hasPassword = Boolean(password || confirmPassword);
+  let normalizedEmail = '';
+
+  if (hasPassword) {
+    const validation = validateRegistrationInput({ fullName: fullName || 'User', email, password, confirmPassword });
+    if (!validation.valid) {
+      return res.status(400).json({
+        success: false,
+        errors: validation.errors,
+        error: validation.errors[0],
+      });
+    }
+    normalizedEmail = validation.normalizedEmail;
+  } else {
+    const norm = normalizeEmail(email);
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!norm || !emailRegex.test(norm)) {
+      return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+    }
+    normalizedEmail = norm;
+  }
+
+  try {
+    // 1. Check email availability in DynamoDB
+    const emailAvail = await isEmailAvailable(normalizedEmail);
+    if (!emailAvail) {
+      return res.status(409).json({
+        success: false,
+        error: 'An account with this email address already exists. Please log in or reset your password.',
+      });
+    }
+
+    // 2. Generate cryptographically secure 6-digit numeric OTP and hash password if provided
+    const code = generateVerificationCode();
+    const passwordHash = (password && password.length >= 8) ? await hashPassword(password) : null;
+
+    // 3. Store verification record in DynamoDB (code is hashed with salt, never plaintext)
+    await storeVerificationCode({
+      email: normalizedEmail,
+      type: 'register',
+      code,
+      pendingData: {
+        fullName: (fullName && fullName.trim()) || 'User',
+        email: email.trim(),
+        normalizedEmail,
+        passwordHash,
+      },
+      expirationMinutes: 10,
+    });
+
+    // 4. Send verification email via Gmail SMTP
+    try {
+      const mailRes = await sendVerificationEmail({
+        toEmail: email.trim(),
+        recipientName: (fullName && fullName.trim()) || 'Student',
+        code,
+        type: 'register',
+      });
+
+      const message = mailRes.devFallback
+        ? `A 6-digit verification code has been dispatched. (Console Dev Mode: Check your server terminal for your code, or set GMAIL_USER in .env for inbox delivery).`
+        : `A 6-digit verification code has been dispatched to ${email.trim()} via Gmail. Please check your inbox and spam folder.`;
+
+      console.log(`\n======================================================`);
+      console.log(`[BioSphere AI Auth] 🔑 REGISTER OTP for ${email.trim()}: [ ${code} ]`);
+      console.log(`======================================================\n`);
+
+      res.json({
+        success: true,
+        message,
+        normalizedEmail,
+      });
+    } catch (mailErr) {
+      // Invalidate pending code if email delivery fails
+      await invalidateVerificationCode(normalizedEmail, 'register');
+      console.error(`[BioSphere AI Auth] Registration OTP email error for ${normalizedEmail}:`, mailErr.message);
+      res.status(503).json({
+        success: false,
+        error: mailErr.message || 'Failed to dispatch verification code via Gmail.',
+      });
+    }
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Registration request error:`, err.message);
+    res.status(500).json({
+      success: false,
+      error: err.message || 'Database error during registration request.',
+    });
+  }
+});
+
+/**
+ * POST /api/auth/register/verify-otp
+ * Step to verify 6-digit OTP inline before account creation
+ */
+authRouter.post('/register/verify-otp', async (req, res) => {
+  const { email, code } = req.body;
+  if (!email || !code) {
+    return res.status(400).json({ success: false, error: 'Email and 6-digit verification code are required.' });
+  }
+
+  const normEmail = normalizeEmail(email);
+
+  try {
+    const record = await getVerificationCodeRecord(normEmail, 'register');
+    if (!record) {
+      return res.status(400).json({
+        success: false,
+        error: 'No active verification session or OTP expired. Please click "Send OTP" to request a new code.',
+      });
+    }
+
+    if (Date.now() > record.expiresAt) {
+      await invalidateVerificationCode(normEmail, 'register');
+      return res.status(400).json({
+        success: false,
+        error: 'Verification code has expired (valid for 10 minutes). Please request a new code.',
+      });
+    }
+
+    if (record.attempts >= record.maxAttempts) {
+      await invalidateVerificationCode(normEmail, 'register');
+      return res.status(429).json({
+        success: false,
+        error: 'Too many incorrect attempts. Please request a new verification code.',
+      });
+    }
+
+    const submittedHash = hashCode(code.trim(), record.salt);
+    if (submittedHash !== record.codeHash) {
+      await incrementVerificationAttempts(normEmail, 'register');
+      const remaining = record.maxAttempts - (record.attempts + 1);
+      return res.status(400).json({
+        success: false,
+        error: `Invalid verification code. ${remaining} attempt(s) remaining.`,
+      });
+    }
+
+    // Mark verified in record
+    await markVerificationCodeVerified(normEmail, 'register');
+
+    res.json({
+      success: true,
+      message: 'Email address verified successfully!',
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Error verifying register OTP:`, err.message);
+    res.status(500).json({ success: false, error: 'Failed to verify OTP code.' });
+  }
+});
+
+/**
+ * POST /api/auth/register/verify-code
+ * Validate 6-digit OTP, activate account in DynamoDB, and auto-login
+ */
+authRouter.post('/register/verify-code', async (req, res) => {
+  const { email, code, fullName, password, confirmPassword } = req.body;
+  if (!email) {
+    return res.status(400).json({ success: false, error: 'Email address is required.' });
+  }
+
+  const normEmail = normalizeEmail(email);
+
+  try {
+    const record = await getVerificationCodeRecord(normEmail, 'register');
+    if (!record) {
+      return res.status(400).json({
+        success: false,
+        error: 'No pending registration found for this email, or code has expired. Please click "Send OTP" to request a new code.',
+      });
+    }
+
+    // Check expiration (10 minutes)
+    if (Date.now() > record.expiresAt) {
+      await invalidateVerificationCode(normEmail, 'register');
+      return res.status(400).json({
+        success: false,
+        error: 'Verification code has expired (valid for 10 minutes). Please request a new code.',
+      });
+    }
+
+    // Check incorrect attempt limits
+    if (record.attempts >= record.maxAttempts) {
+      await invalidateVerificationCode(normEmail, 'register');
+      return res.status(429).json({
+        success: false,
+        error: 'Too many incorrect attempts. For security, this verification code has been invalidated. Please register again.',
+      });
+    }
+
+    // Verify code or check pre-verified status
+    const isAlreadyVerified = record.isVerified === true;
+    if (!isAlreadyVerified) {
+      if (!code) {
+        return res.status(400).json({ success: false, error: '6-digit verification code is required.' });
+      }
+      const submittedHash = hashCode(code.trim(), record.salt);
+      if (submittedHash !== record.codeHash) {
+        await incrementVerificationAttempts(normEmail, 'register');
+        const remaining = record.maxAttempts - (record.attempts + 1);
+        return res.status(400).json({
+          success: false,
+          error: `Invalid verification code. ${remaining} attempt(s) remaining.`,
+        });
+      }
+    }
+
+    // Code is valid! Invalidate code so it is single use
+    await invalidateVerificationCode(normEmail, 'register');
+
+    // Create user with atomic identity mappings in DynamoDB
+    const pending = record.pendingData || {};
+    if (fullName && fullName.trim()) {
+      pending.fullName = fullName.trim();
+    }
+    if (password) {
+      if (password.length < 8) {
+        return res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
+      }
+      if (confirmPassword && password !== confirmPassword) {
+        return res.status(400).json({ success: false, error: 'Passwords do not match.' });
+      }
+      pending.passwordHash = await hashPassword(password);
+    }
+
+    if (!pending.passwordHash) {
+      return res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
+    }
+    if (!pending.fullName || pending.fullName.trim().length < 2) {
+      pending.fullName = (email || '').split('@')[0] || 'User';
+    }
+
+    const newUser = await createUserWithIdentities(pending);
+
+    // Create active session cookie for seamless one-step onboarding
+    let sessionToken = null;
+    try {
+      const session = await createSession({
+        userId: newUser.userId,
+        isGuest: false,
+        userAgent: req.headers['user-agent'] || '',
+        ip: req.ip || '',
+      });
+      sessionToken = session.sessionId;
+      res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+    } catch (sErr) {
+      console.warn('[BioSphere AI Auth] Session creation warning during verify:', sErr.message);
+    }
+
+    res.json({
+      success: true,
+      message: 'Account created and verified successfully!',
+      sessionToken,
+      user: {
+        userId: newUser.userId,
+        email: newUser.email,
+        fullName: newUser.fullName,
+        streakDays: newUser.streakDays,
+        roles: newUser.roles,
+        preferences: newUser.preferences,
+        registrationSequence: newUser.registrationSequence,
+        shardNumber: newUser.shardNumber,
+        isGuest: false,
+      },
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Error verifying code:`, err.message);
+    res.status(409).json({
+      success: false,
+      error: err.message || 'Failed to complete registration.',
+    });
+  }
+});
+
+/**
+ * POST /api/auth/resend-code
+ * Resend verification OTP with 60-second cooldown enforcement
+ */
+authRouter.post('/resend-code', async (req, res) => {
+  const { email, type = 'register' } = req.body;
+  if (!email) {
+    return res.status(400).json({ success: false, error: 'Email is required.' });
+  }
+
+  const normEmail = normalizeEmail(email);
+
+  try {
+    const record = await getVerificationCodeRecord(normEmail, type);
+    if (!record) {
+      return res.status(400).json({ success: false, error: 'No active verification session. Please restart registration.' });
+    }
+
+    // Enforce 60s cooldown
+    const now = Date.now();
+    if (now < record.resendCooldownUntil) {
+      const remainingSec = Math.ceil((record.resendCooldownUntil - now) / 1000);
+      return res.status(429).json({
+        success: false,
+        error: `Please wait ${remainingSec} seconds before requesting a new code.`,
+      });
+    }
+
+    // Generate fresh OTP and store updated hash
+    const newCode = generateVerificationCode();
+    await storeVerificationCode({
+      email: normEmail,
+      type,
+      code: newCode,
+      pendingData: record.pendingData,
+      expirationMinutes: 10,
+    });
+
+    const recipientName = record.pendingData?.fullName || 'BioSphere Scholar';
+
+    const mailRes = await sendVerificationEmail({
+      toEmail: normEmail,
+      recipientName,
+      code: newCode,
+      type,
+    });
+
+    const message = mailRes.devFallback
+      ? 'A fresh verification OTP has been dispatched to your server console.'
+      : 'A fresh verification OTP has been sent to your email.';
+
+    console.log(`\n======================================================`);
+    console.log(`[BioSphere AI Auth] 🔑 RESENT ${type.toUpperCase()} OTP for ${normEmail}: [ ${newCode} ]`);
+    console.log(`======================================================\n`);
+
+    res.json({
+      success: true,
+      message,
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Resend OTP error for ${normEmail}:`, err.message);
+    res.status(503).json({
+      success: false,
+      error: err.message || 'Failed to resend verification OTP.',
+    });
+  }
+});
+
+/**
+ * POST /api/auth/login
+ * Real email and password authentication backed by DynamoDB
+ */
+authRouter.post('/login', async (req, res) => {
+  const email = (req.body.email || req.body.identifier || '').trim();
+  const password = req.body.password;
+  if (!email || !password) {
+    return res.status(400).json({ success: false, error: 'Email and password are required.' });
+  }
+
+  const normEmail = normalizeEmail(email);
+  const rateKey = `login_fail:${normEmail}`;
+  const rate = checkRateLimit(rateKey, 5, 300000); // 5 attempts per 5 mins
+  if (!rate.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Account temporarily locked due to repeated failed attempts. Please try again in ${rate.retryAfterSeconds} seconds or reset your password.`,
+    });
+  }
+
+  try {
+    const user = await findUserByIdentifier(normEmail);
+    if (!user || user.status !== 'active') {
+      // Check if registration is pending verification
+      const pendingCode = await getVerificationCodeRecord(normEmail, 'register');
+      if (pendingCode) {
+        return res.status(403).json({
+          success: false,
+          isPendingVerification: true,
+          email: pendingCode.email,
+          error: 'Registration has not been completed. Please enter the 6-digit verification code sent to your email to activate your account.',
+        });
+      }
+
+      return res.status(401).json({
+        success: false,
+        error: 'Invalid email or password.',
+      });
+    }
+
+    if (!user.isEmailVerified) {
+      return res.status(403).json({
+        success: false,
+        isPendingVerification: true,
+        email: user.email,
+        error: 'Email address has not been verified. Please verify your email before logging in.',
+      });
+    }
+
+    const passwordValid = await comparePassword(password, user.passwordHash);
+    if (!passwordValid) {
+      return res.status(401).json({ success: false, error: 'Invalid email or password.' });
+    }
+
+    // Login successful: create session in DynamoDB
+    const session = await createSession({
+      userId: user.userId,
+      isGuest: false,
+      userAgent: req.headers['user-agent'] || '',
+      ip: req.ip || '',
+    });
+
+    res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+
+    res.json({
+      success: true,
+      message: 'Login successful.',
+      sessionToken: session.sessionId,
+      user: {
+        userId: user.userId,
+        email: user.email,
+        fullName: user.fullName,
+        streakDays: user.streakDays,
+        roles: user.roles,
+        preferences: user.preferences,
+        registrationSequence: user.registrationSequence,
+        shardNumber: user.shardNumber,
+        isGuest: false,
+      },
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Login error:`, err.message);
+    res.status(500).json({ success: false, error: err.message || 'Authentication error.' });
+  }
+});
+
+/**
+ * POST /api/auth/guest
+ * Continue as Guest without registration
+ */
+authRouter.post('/guest', async (req, res) => {
+  const guestId = `guest_${Math.random().toString(36).substring(2, 10)}`;
+  let sessionId = generateSessionId();
+
+  try {
+    const session = await createSession({
+      userId: guestId,
+      isGuest: true,
+      userAgent: req.headers['user-agent'] || '',
+      ip: req.ip || '',
+      maxAgeMs: 24 * 60 * 60 * 1000, // 24 hours
+    });
+    sessionId = session.sessionId;
+  } catch (err) {
+    // If DynamoDB is restricted, allow guest session to proceed ephemerally
+    sessionId = `guest_ephemeral_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+  }
+
+  res.cookie(COOKIE_NAME, sessionId, {
+    ...COOKIE_OPTIONS,
+    maxAge: 24 * 60 * 60 * 1000,
+  });
+
+  res.json({
+    success: true,
+    message: 'Welcome to BioSphere AI Guest Mode.',
+    sessionToken: sessionId,
+    user: {
+      userId: guestId,
+      email: '',
+      fullName: 'Guest Explorer',
+      streakDays: 1,
+      roles: ['guest'],
+      preferences: { theme: 'dark', difficultyLevel: 'foundation' },
+      isGuest: true,
+    },
+  });
+});
+
+/**
+ * POST /api/auth/forgot-password/request-code
+ * Send 6-digit password reset OTP via Gmail SMTP
+ */
+authRouter.post('/forgot-password/request-code', async (req, res) => {
+  const { email } = req.body;
+  if (!email) {
+    return res.status(400).json({ success: false, error: 'Email address is required.' });
+  }
+
+  const normEmail = normalizeEmail(email);
+  const rateKey = `reset_req:${normEmail}`;
+  const rate = checkRateLimit(rateKey, 3, 300000); // 3 requests per 5 mins
+  if (!rate.allowed) {
+    return res.status(429).json({
+      success: false,
+      error: `Too many password reset requests. Please wait ${rate.retryAfterSeconds} seconds.`,
+    });
+  }
+
+  try {
+    const user = await findUserByIdentifier(normEmail);
+
+    // Generic response avoids email enumeration
+    if (user) {
+      const code = generateVerificationCode();
+      await storeVerificationCode({
+        email: normEmail,
+        type: 'password_reset',
+        code,
+        pendingData: { userId: user.userId, email: user.email },
+        expirationMinutes: 10,
+      });
+
+      try {
+        await sendVerificationEmail({
+          toEmail: user.email,
+          recipientName: user.fullName,
+          code,
+          type: 'password_reset',
+        });
+        console.log(`\n======================================================`);
+        console.log(`[BioSphere AI Auth] 🔑 RESET PASSWORD OTP for ${normEmail}: [ ${code} ]`);
+        console.log(`======================================================\n`);
+      } catch (err) {
+        await invalidateVerificationCode(normEmail, 'password_reset');
+        console.error(`[BioSphere AI Auth] Password reset OTP delivery error for ${normEmail}:`, err.message);
+        return res.status(503).json({
+          success: false,
+          error: err.message || 'Failed to dispatch password recovery OTP.',
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      message: 'If an eligible account exists for this address, a verification code has been sent.',
+      normalizedEmail: normEmail,
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Password reset request error:`, err.message);
+    res.status(500).json({ success: false, error: 'Failed to process password reset request.' });
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password/verify-otp
+ * Verify reset OTP inline before entering new password
+ */
+authRouter.post('/forgot-password/verify-otp', async (req, res) => {
+  const { email, code } = req.body;
+  if (!email || !code) {
+    return res.status(400).json({ success: false, error: 'Email and 6-digit verification code are required.' });
+  }
+
+  const normEmail = normalizeEmail(email);
+
+  try {
+    const record = await getVerificationCodeRecord(normEmail, 'password_reset');
+    if (!record) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid or expired reset code. Please request a new password recovery OTP.',
+      });
+    }
+
+    if (Date.now() > record.expiresAt) {
+      await invalidateVerificationCode(normEmail, 'password_reset');
+      return res.status(400).json({ success: false, error: 'Verification code has expired. Please request a new code.' });
+    }
+
+    if (record.attempts >= record.maxAttempts) {
+      await invalidateVerificationCode(normEmail, 'password_reset');
+      return res.status(429).json({
+        success: false,
+        error: 'Too many incorrect attempts. For security, please request a new verification code.',
+      });
+    }
+
+    const submittedHash = hashCode(code.trim(), record.salt);
+    if (submittedHash !== record.codeHash) {
+      await incrementVerificationAttempts(normEmail, 'password_reset');
+      const remaining = record.maxAttempts - (record.attempts + 1);
+      return res.status(400).json({
+        success: false,
+        error: `Invalid verification code. ${remaining} attempt(s) remaining.`,
+      });
+    }
+
+    // Mark verified
+    await markVerificationCodeVerified(normEmail, 'password_reset');
+
+    res.json({
+      success: true,
+      message: 'OTP verified successfully! You may now set your new password.',
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Error verifying reset OTP:`, err.message);
+    res.status(500).json({ success: false, error: 'Failed to verify reset code.' });
+  }
+});
+
+/**
+ * POST /api/auth/forgot-password/verify-and-reset
+ * Verify reset OTP and securely update password in DynamoDB
+ */
+authRouter.post('/forgot-password/verify-and-reset', async (req, res) => {
+  const { email, code, newPassword, confirmNewPassword } = req.body;
+  if (!email || !newPassword) {
+    return res.status(400).json({ success: false, error: 'Email and new password are required.' });
+  }
+
+  if (newPassword !== confirmNewPassword) {
+    return res.status(400).json({ success: false, error: 'Passwords do not match.' });
+  }
+
+  if (newPassword.length < 8) {
+    return res.status(400).json({ success: false, error: 'Password must be at least 8 characters long.' });
+  }
+
+  const normEmail = normalizeEmail(email);
+
+  try {
+    const record = await getVerificationCodeRecord(normEmail, 'password_reset');
+    if (!record) {
+      return res.status(400).json({
+        success: false,
+        error: 'Invalid or expired reset code. Please request a new password reset.',
+      });
+    }
+
+    if (Date.now() > record.expiresAt) {
+      await invalidateVerificationCode(normEmail, 'password_reset');
+      return res.status(400).json({ success: false, error: 'Verification code has expired.' });
+    }
+
+    const isAlreadyVerified = record.isVerified === true;
+    if (!isAlreadyVerified) {
+      if (!code) {
+        return res.status(400).json({ success: false, error: '6-digit recovery code is required.' });
+      }
+      const submittedHash = hashCode(code.trim(), record.salt);
+      if (submittedHash !== record.codeHash) {
+        await incrementVerificationAttempts(normEmail, 'password_reset');
+        return res.status(400).json({ success: false, error: 'Invalid verification code.' });
+      }
+    }
+
+    // Code is verified: update password hash
+    const userId = record.pendingData?.userId;
+    if (!userId) {
+      return res.status(500).json({ success: false, error: 'Password reset session invalid.' });
+    }
+
+    const newHash = await hashPassword(newPassword);
+    await updateUserPassword(userId, newHash);
+
+    // Invalidate code and revoke all existing sessions
+    await invalidateVerificationCode(normEmail, 'password_reset');
+    await revokeAllUserSessions(userId);
+
+    res.json({
+      success: true,
+      message: 'Password reset successfully. Please log in with your new password.',
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Error resetting password:`, err.message);
+    res.status(500).json({ success: false, error: err.message || 'Failed to reset password.' });
+  }
+});
+
+/**
+ * GET /api/auth/me
+ * Return currently authenticated user profile
+ */
+authRouter.get('/me', async (req, res) => {
+  const sessionId = extractSessionId(req);
+  if (!sessionId) {
+    return res.json({ authenticated: false, user: null });
+  }
+
+  if (sessionId.startsWith('guest_ephemeral_')) {
+    return res.json({
+      authenticated: true,
+      isGuest: true,
+      user: {
+        userId: 'guest_user',
+        email: '',
+        fullName: 'Guest Explorer',
+        roles: ['guest'],
+        isGuest: true,
+      },
+    });
+  }
+
+  try {
+    const session = await getSession(sessionId);
+    if (!session) {
+      res.clearCookie(COOKIE_NAME);
+      return res.json({ authenticated: false, user: null });
+    }
+
+    if (session.isGuest) {
+      return res.json({
+        authenticated: true,
+        isGuest: true,
+        user: {
+          userId: session.userId,
+          email: '',
+          fullName: 'Guest Explorer',
+          roles: ['guest'],
+          isGuest: true,
+        },
+      });
+    }
+
+    const user = await findUserById(session.userId);
+    if (!user || user.status !== 'active') {
+      await deleteSession(sessionId);
+      res.clearCookie(COOKIE_NAME);
+      return res.json({ authenticated: false, user: null });
+    }
+
+    // Synchronize browser cookie to match currently active session
+    res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+
+    res.json({
+      authenticated: true,
+      isGuest: false,
+      sessionToken: session.sessionId,
+      user: {
+        userId: user.userId,
+        email: user.email,
+        fullName: user.fullName,
+        streakDays: user.streakDays,
+        roles: user.roles,
+        preferences: user.preferences,
+        registrationSequence: user.registrationSequence,
+        shardNumber: user.shardNumber,
+        isGuest: false,
+      },
+    });
+  } catch (err) {
+    res.status(500).json({ authenticated: false, user: null, error: err.message });
+  }
+});
+
+/**
+ * POST /api/auth/switch-account
+ * Switch active session between previously saved or logged-in accounts
+ */
+authRouter.post('/switch-account', async (req, res) => {
+  const { sessionToken, email } = req.body;
+  if (!sessionToken && !email) {
+    return res.status(400).json({ success: false, error: 'Session token or email is required to switch account.' });
+  }
+
+  try {
+    let session = null;
+    if (sessionToken) {
+      session = await getSession(sessionToken);
+    }
+
+    let user = null;
+    if (session) {
+      user = await findUserById(session.userId);
+    }
+
+    if (!user && email) {
+      const normEmail = normalizeEmail(email);
+      user = await findUserByIdentifier(normEmail);
+      if (user && user.status === 'active') {
+        session = await createSession({
+          userId: user.userId,
+          isGuest: false,
+          userAgent: req.headers['user-agent'] || '',
+          ip: req.ip || '',
+        });
+      }
+    }
+
+    if (!user || !session || user.status !== 'active') {
+      return res.status(401).json({
+        success: false,
+        requireLogin: true,
+        error: 'Session expired or not found. Please log in with your password.',
+      });
+    }
+
+    // Set active session cookie
+    res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+
+    return res.json({
+      success: true,
+      message: `Switched account to ${user.fullName || user.email}`,
+      sessionToken: session.sessionId,
+      user: {
+        userId: user.userId,
+        email: user.email,
+        fullName: user.fullName,
+        streakDays: user.streakDays || 1,
+        roles: user.roles || ['student'],
+        preferences: user.preferences,
+        isGuest: false,
+      },
+    });
+  } catch (err) {
+    console.error(`[BioSphere AI Auth] Switch account error:`, err.message);
+    res.status(500).json({ success: false, error: 'Failed to switch account.' });
+  }
+});
+
+/**
+ * POST /api/auth/logout
+ * Invalidate session
+ */
+authRouter.post('/logout', async (req, res) => {
+  const sessionId = extractSessionId(req);
+  if (sessionId && !sessionId.startsWith('guest_ephemeral_')) {
+    try {
+      await deleteSession(sessionId);
+    } catch (err) {
+      // Ignore errors on logout
+    }
+  }
+  res.clearCookie(COOKIE_NAME);
+  res.json({ success: true, message: 'Logged out successfully.' });
+});

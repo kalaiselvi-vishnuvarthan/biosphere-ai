@@ -1,0 +1,173 @@
+@import "tailwindcss";
+@source "../src";
+@source "../index.html";
+
+@layer base {
+  :root {
+    /* BioSphere AI Premium Scientific Dark Palette */
+    --navy-primary: #070B14;
+    --navy-secondary: #0A1220;
+    --navy-elevated: #101B2B;
+    --navy-raised: #152337;
+    --navy-surface: #1E2D44;
+
+    /* Accents - Used selectively for highlights & active states */
+    --teal-accent: #20D5C2;
+    --teal-muted: rgba(32, 213, 194, 0.15);
+    --cyan-accent: #70E5ED;
+    --cyan-muted: rgba(112, 229, 237, 0.12);
+
+    /* Text hierarchy */
+    --text-primary: #F3F7FC;
+    --text-secondary: #A5B4C7;
+    --text-muted: #71839A;
+
+    /* Subtle borders */
+    --border-subtle: rgba(243, 247, 252, 0.08);
+    --border-medium: rgba(243, 247, 252, 0.14);
+    --border-accent: rgba(32, 213, 194, 0.35);
+
+    /* Legacy CSS Variable Mappings for backward compatibility */
+    --bg-dark: #070B14;
+    --bg-card: #0A1220;
+    --bg-sidebar: #070B14;
+    --cyan-glow: #70E5ED;
+    --teal-glow: #20D5C2;
+    --border-glass: rgba(243, 247, 252, 0.09);
+    --border-glass-elevated: rgba(32, 213, 194, 0.22);
+  }
+
+  body {
+    background-color: var(--navy-primary);
+    color: var(--text-primary);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow-x: hidden;
+    letter-spacing: -0.012em;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+}
+
+/* Custom Scrollbars: Compact, dark, non-intrusive */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 131, 154, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(32, 213, 194, 0.5);
+}
+
+/* =========================================================================
+   SCIENTIFIC LIQUID GLASS DESIGN SYSTEM (Selective, Subtle, High-Legibility)
+   ========================================================================= */
+
+/* 1. 3D Viewport Floating Toolbar (Instrument-like glass floating over 3D model) */
+.liquid-glass-toolbar {
+  background: rgba(7, 11, 20, 0.86);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid rgba(243, 247, 252, 0.10);
+  box-shadow: 0 12px 36px -4px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.03);
+}
+
+/* 2. Elevated Floating Overlays & Small Menus / Popovers */
+.liquid-glass-elevated {
+  background: rgba(16, 27, 43, 0.90);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
+  border: 1px solid rgba(243, 247, 252, 0.12);
+  box-shadow: 0 16px 40px -8px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.04);
+}
+
+/* 3. Primary Standard Glass (Sidebars, compact floating panels) */
+.liquid-glass {
+  background: rgba(10, 18, 32, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(243, 247, 252, 0.09);
+  box-shadow: 0 8px 28px -4px rgba(0, 0, 0, 0.45);
+}
+
+/* 4. Subtle Glass (Small badge highlights, contextual pills) */
+.liquid-glass-subtle {
+  background: rgba(16, 27, 43, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid rgba(243, 247, 252, 0.07);
+}
+
+/* Solid Surface Utility Classes (For long reading content, AI chat responses, dashboard) */
+.surface-solid-primary {
+  background-color: #070B14;
+}
+
+.surface-solid-secondary {
+  background-color: #0A1220;
+  border: 1px solid rgba(243, 247, 252, 0.08);
+}
+
+.surface-solid-elevated {
+  background-color: #101B2B;
+  border: 1px solid rgba(243, 247, 252, 0.09);
+}
+
+.surface-solid-raised {
+  background-color: #152337;
+  border: 1px solid rgba(243, 247, 252, 0.12);
+}
+
+/* Fallback for browsers without backdrop-filter */
+@supports not (backdrop-filter: blur(1px)) {
+  .liquid-glass-toolbar {
+    background: #0A1220;
+  }
+  .liquid-glass-elevated {
+    background: #101B2B;
+  }
+  .liquid-glass {
+    background: #0A1220;
+  }
+  .liquid-glass-subtle {
+    background: #101B2B;
+  }
+}
+
+/* Backward-compatible legacy aliases */
+.glass-panel {
+  background: rgba(10, 18, 32, 0.85);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(243, 247, 252, 0.09);
+}
+
+.glass-card {
+  background: #0A1220;
+  border: 1px solid rgba(243, 247, 252, 0.08);
+  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.glass-card:hover {
+  border-color: rgba(32, 213, 194, 0.35);
+  background-color: #101B2B;
+}
+
+/* Precision Focus Rings (Linear / visionOS inspired) */
+.focus-ring-teal:focus-visible {
+  outline: 2px solid #20D5C2;
+  outline-offset: 2px;
+}
+
+/* Tabular Numerals for metrics, sliders, and percentages */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
