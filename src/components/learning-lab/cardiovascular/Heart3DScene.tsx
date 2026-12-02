@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
-import { useGLTF, Html } from '@react-three/drei';
+import { Html } from '@react-three/drei';
+import { useValidatedGLTF } from '../../../utils/glbLoader';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useSimulationEngine } from '../engine/SimulationEngineContext';
@@ -27,8 +28,8 @@ export const AuthenticOrganUiHeart: React.FC<OrganUiHeartMeshProps> = ({
   onSelectStructure,
   sectionView
 }) => {
-  const { scene } = useGLTF('/models/learning-lab/heart-organui.glb');
-  const sectionedGltf = useGLTF('/models/learning-lab/heart-sectioned-3dassets.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/heart-organui.glb');
+  const sectionedGltf = useValidatedGLTF('/models/learning-lab/heart-sectioned-3dassets.glb');
   const groupRef = useRef<THREE.Group>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
 

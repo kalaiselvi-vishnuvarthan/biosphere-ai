@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, useGLTF } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
+import { useValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { LIVER_STRUCTURES } from '../../../data/biologicalLibrary/models/bio009LiverData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -60,7 +61,7 @@ function LiverMeshModel({
   isSimulatingBile?: boolean;
   isSimulatingCirculation?: boolean;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/liver-biomedical.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/liver-biomedical.glb');
   const groupRef = useRef<THREE.Group>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 

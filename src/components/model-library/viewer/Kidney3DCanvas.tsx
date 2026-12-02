@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, useGLTF } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
+import { useValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { KIDNEY_STRUCTURES } from '../../../data/biologicalLibrary/models/bio010KidneyData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -58,7 +59,7 @@ function KidneyMeshModel({
   onSelectLabel?: (label: Biological3DLabel | null) => void;
   isCoronalCutaway?: boolean;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/kidney-biomedical.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/kidney-biomedical.glb');
   const groupRef = useRef<THREE.Group>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 

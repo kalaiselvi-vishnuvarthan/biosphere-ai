@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
-import { useGLTF, Html } from '@react-three/drei';
+import { Html } from '@react-three/drei';
+import { useValidatedGLTF } from '../../../utils/glbLoader';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 import { useSimulationEngine } from '../engine/SimulationEngineContext';
@@ -25,7 +26,7 @@ export const AuthenticNihBrainScene: React.FC<BrainAnatomicalRegionProps> = ({
   isolatedStructureId,
   onSelectStructure
 }) => {
-  const { scene } = useGLTF('/models/learning-lab/brain-nih3d.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/brain-nih3d.glb');
   const groupRef = useRef<THREE.Group>(null);
   const [hoveredRegion, setHoveredRegion] = useState<string | null>(null);
 

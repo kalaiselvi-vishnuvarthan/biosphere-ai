@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, useEffect } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, useGLTF, Center } from '@react-three/drei';
+import { OrbitControls, Center } from '@react-three/drei';
+import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { HEART_STRUCTURES } from '../../../data/biologicalLibrary/models/bio001HeartData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -54,7 +55,7 @@ function SegmentedHeartModel({
   activeLabelId?: string | null;
   onSelectLabel?: (label: Biological3DLabel | null) => void;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/heart-organui.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/heart-organui.glb');
   const [hoveredStructureId, setHoveredStructureId] = useState<string | null>(null);
 
   // Map of structure ID to structure definition
@@ -228,7 +229,7 @@ function SectionedHeartModel({
 }: {
   systemOpacity: number;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/heart-sectioned-3dassets.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/heart-sectioned-3dassets.glb');
   const groupRef = useRef<THREE.Group>(null);
 
   useEffect(() => {
@@ -269,7 +270,7 @@ function SurfaceHeartModel({
 }: {
   systemOpacity: number;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/heart-nih3d.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/heart-nih3d.glb');
   const groupRef = useRef<THREE.Group>(null);
 
   useEffect(() => {
@@ -578,6 +579,6 @@ export const Heart3DCanvas: React.FC<Heart3DCanvasProps> = ({
 };
 
 // Preload models for immediate responsiveness
-useGLTF.preload('/models/learning-lab/heart-organui.glb');
-useGLTF.preload('/models/learning-lab/heart-sectioned-3dassets.glb');
-useGLTF.preload('/models/learning-lab/heart-nih3d.glb');
+preloadValidatedGLTF('/models/learning-lab/heart-organui.glb');
+preloadValidatedGLTF('/models/learning-lab/heart-sectioned-3dassets.glb');
+preloadValidatedGLTF('/models/learning-lab/heart-nih3d.glb');

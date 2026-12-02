@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import type { AtlasData } from '../types/anatomy';
+import { fetchValidatedGlbBuffer } from '../utils/glbLoader';
 
 export interface LoadedModelResult {
   sex: 'male' | 'female';
@@ -10,21 +11,12 @@ export interface LoadedModelResult {
   partGeometries: THREE.BufferGeometry[];
 }
 
-function decodeHeaderAscii(buffer: ArrayBuffer, maxBytes = 64): string {
-  const view = new Uint8Array(buffer, 0, Math.min(buffer.byteLength, maxBytes));
-  let out = '';
-  for (let i = 0; i < view.length; i++) {
-    out += String.fromCharCode(view[i]);
-  }
-  return out;
-}
-
 async function fetchAtlasJson(path: string): Promise<AtlasData> {
   const response = await fetch(path);
   if (!response.ok) {
-    throw new Error(
-      `Failed to load new male atlas from ${path}: HTTP ${response.status}. The old male model was removed and no fallback is permitted.`
-    );
+    const msg = `Failed to load new male atlas from ${path}: HTTP ${response.status}. The old male model was removed and no fallback is permitted.`;
+    console.error(`[AnatomyLoader] ${msg}`);
+    throw new Error(msg);
   }
 
   const contentType = (response.headers.get('content-type') || '').toLowerCase();
@@ -32,47 +24,18 @@ async function fetchAtlasJson(path: string): Promise<AtlasData> {
   const trimmed = text.trimStart();
 
   if (contentType.includes('text/html') || trimmed.startsWith('<')) {
-    throw new Error(
-      `Failed to load anatomical atlas (${path}): server returned HTML instead of JSON (HTTP ${response.status}). Ensure /models assets are served directly without SPA fallback.`
-    );
+    const msg = `Failed to load anatomical atlas (${path}): server returned HTML instead of JSON (HTTP ${response.status}). Ensure /models assets are served directly without SPA fallback.`;
+    console.error(`[AnatomyLoader] ${msg}`);
+    throw new Error(msg);
   }
 
   try {
     return JSON.parse(text) as AtlasData;
   } catch (err: any) {
-    throw new Error(
-      `Invalid JSON in anatomical atlas (${path}): ${err?.message || 'parse error'}`
-    );
+    const msg = `Invalid JSON in anatomical atlas (${path}): ${err?.message || 'parse error'}`;
+    console.error(`[AnatomyLoader] ${msg}`);
+    throw new Error(msg);
   }
-}
-
-async function fetchGlbBuffer(url: string, label: string): Promise<ArrayBuffer> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    throw new Error(`Failed to load ${label} (${url}): HTTP ${response.status}`);
-  }
-
-  const contentType = (response.headers.get('content-type') || '').toLowerCase();
-  if (contentType.includes('text/html')) {
-    throw new Error(
-      `Failed to load ${label} (${url}): server returned HTML instead of a 3D GLB binary.`
-    );
-  }
-
-  const buf = await response.arrayBuffer();
-  const head = decodeHeaderAscii(buf).trimStart();
-  if (head.startsWith('version https://git-lfs.github.com/spec/v1')) {
-    throw new Error(
-      `Failed to load ${label} (${url}): received a Git LFS pointer instead of the 3D GLB binary. Enable Git LFS in deployment settings and redeploy.`
-    );
-  }
-  if (head.startsWith('<')) {
-    throw new Error(
-      `Failed to load ${label} (${url}): received HTML markup instead of a 3D GLB binary.`
-    );
-  }
-
-  return buf;
 }
 
 function dequantizeAttribute(attr: THREE.BufferAttribute, itemSize: number): THREE.BufferAttribute {
@@ -165,8 +128,8 @@ class AnatomyLoaderService {
     onProgress?.(15, 'Fetching verified adult male 3D anatomical systems (Z-Anatomy & NIH 3D)...');
 
     const [skinBuf, ...internalBuffers] = await Promise.all([
-      fetchGlbBuffer(skinModelUrl, 'male skin model'),
-      ...internalModelUrls.map((url) => fetchGlbBuffer(url, 'male internal anatomy model'))
+      fetchValidatedGlbBuffer(skinModelUrl, 'male skin model'),
+      ...internalModelUrls.map((url) => fetchValidatedGlbBuffer(url, 'male internal anatomy model'))
     ]);
 
     onProgress?.(45, 'Initializing Draco/Meshopt WASM decoders and male anatomy parsers...');

@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Center, useGLTF } from '@react-three/drei';
+import { OrbitControls, Center } from '@react-three/drei';
+import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { OVUM_STRUCTURES } from '../../../data/biologicalLibrary/models/bio007OvumData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -55,7 +56,7 @@ function OvumOrganModel({
   activeLabelId?: string | null;
   onSelectLabel?: (label: Biological3DLabel | null) => void;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/ovum-cell-biomedical.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/ovum-cell-biomedical.glb');
   const groupRef = useRef<THREE.Group>(null);
   const spermRef = useRef<THREE.Group>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -524,4 +525,4 @@ export const Ovum3DCanvas: React.FC<Ovum3DCanvasProps> = ({
   );
 };
 
-useGLTF.preload('/models/learning-lab/ovum-cell-biomedical.glb');
+preloadValidatedGLTF('/models/learning-lab/ovum-cell-biomedical.glb');

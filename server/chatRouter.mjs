@@ -56,6 +56,7 @@ chatRouter.post('/ask', async (req, res) => {
       success: false,
       error: err.message || 'An error occurred processing the scientific query with Gemini AI.',
       errorCode: err.code || 'AI_PROCESSING_ERROR',
+      ...(err.details ? { details: err.details } : {}),
     });
   }
 });

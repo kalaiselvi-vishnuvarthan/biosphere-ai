@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, Suspense } from 'react';
 import { useFrame } from '@react-three/fiber';
-import { Html, useGLTF } from '@react-three/drei';
+import { Html } from '@react-three/drei';
+import { useValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { useSimulationEngine } from '../engine/SimulationEngineContext';
 import type { AnatomicalStructure } from '../../../data/learningLab/learningLabTypes';
@@ -12,7 +13,7 @@ export const NihNeuronModel: React.FC<{
   isSelected: boolean;
   onClick: (e: any) => void;
 }> = ({ isSelected, onClick }) => {
-  const { scene } = useGLTF('/models/learning-lab/neuron-nih3d.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/neuron-nih3d.glb');
   const groupRef = useRef<THREE.Group>(null);
 
   useFrame(({ clock }) => {
@@ -534,7 +535,7 @@ export const NeurogliaModels: React.FC<{
 export const NihAnimalCellOrganellesModel: React.FC<{
   onClick: (e: any) => void;
 }> = ({ onClick }) => {
-  const { scene } = useGLTF('/models/learning-lab/animal_cell-nih3d.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/animal_cell-nih3d.glb');
   const groupRef = useRef<THREE.Group>(null);
 
   useFrame(({ clock }) => {

@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Center, useGLTF } from '@react-three/drei';
+import { OrbitControls, Center } from '@react-three/drei';
+import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { BRAIN_STRUCTURES } from '../../../data/biologicalLibrary/models/bio005BrainData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -38,7 +39,7 @@ function NihBrainSurfaceModel({
   systemOpacity: number;
   sagittalCutaway: boolean;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/brain-nih3d.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/brain-nih3d.glb');
   const groupRef = useRef<THREE.Group>(null);
 
   const clipPlanes = useMemo(() => {
@@ -110,7 +111,7 @@ function BrainSegmentedModel({
   activeLabelId?: string | null;
   onSelectLabel?: (label: Biological3DLabel | null) => void;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/brain-segmented-allen.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/brain-segmented-allen.glb');
   const groupRef = useRef<THREE.Group>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
 
@@ -634,5 +635,5 @@ export const Brain3DCanvas: React.FC<Brain3DCanvasProps> = ({
   );
 };
 
-useGLTF.preload('/models/learning-lab/brain-segmented-allen.glb');
-useGLTF.preload('/models/learning-lab/brain-nih3d.glb');
+preloadValidatedGLTF('/models/learning-lab/brain-segmented-allen.glb');
+preloadValidatedGLTF('/models/learning-lab/brain-nih3d.glb');

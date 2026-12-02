@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Center, useGLTF } from '@react-three/drei';
+import { OrbitControls, Center } from '@react-three/drei';
+import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { SPERM_STRUCTURES } from '../../../data/biologicalLibrary/models/bio006SpermData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -61,7 +62,7 @@ function SpermOrganModel({
   activeLabelId?: string | null;
   onSelectLabel?: (label: Biological3DLabel | null) => void;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/sperm-cell-biomedical.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/sperm-cell-biomedical.glb');
   const entireSpermRef = useRef<THREE.Group>(null);
   const headGroupRef = useRef<THREE.Group>(null);
   const flagellumMeshRef = useRef<THREE.Mesh>(null);
@@ -642,4 +643,4 @@ export const Sperm3DCanvas: React.FC<Sperm3DCanvasProps> = ({
   );
 };
 
-useGLTF.preload('/models/learning-lab/sperm-cell-biomedical.glb');
+preloadValidatedGLTF('/models/learning-lab/sperm-cell-biomedical.glb');

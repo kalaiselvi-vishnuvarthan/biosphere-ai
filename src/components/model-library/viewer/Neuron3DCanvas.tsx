@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, Html, Center, useGLTF } from '@react-three/drei';
+import { OrbitControls, Html, Center } from '@react-three/drei';
+import { useValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { NEURON_STRUCTURES } from '../../../data/biologicalLibrary/models/bio002NeuronData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -38,7 +39,7 @@ function NihNeuronSurfaceModel({
 }: {
   systemOpacity: number;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/neuron-nih3d.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/neuron-nih3d.glb');
   const groupRef = useRef<THREE.Group>(null);
 
   useEffect(() => {

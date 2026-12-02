@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { OrbitControls, useGLTF } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
+import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
 import { LUNGS_STRUCTURES } from '../../../data/biologicalLibrary/models/bio008LungsData';
 import type { BiologicalStructure, BiologicalHierarchyLevel } from '../../../data/biologicalLibrary/biologicalModelTypes';
@@ -107,7 +108,7 @@ function LungsOrganModel({
   activeLabelId?: string | null;
   onSelectLabel?: (label: Biological3DLabel | null) => void;
 }) {
-  const { scene } = useGLTF('/models/learning-lab/lungs-biomedical.glb');
+  const { scene } = useValidatedGLTF('/models/learning-lab/lungs-biomedical.glb');
   const groupRef = useRef<THREE.Group>(null);
   const breathTimeRef = useRef<number>(0);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -496,4 +497,4 @@ export const Lungs3DCanvas: React.FC<Lungs3DCanvasProps> = ({
   );
 };
 
-useGLTF.preload('/models/learning-lab/lungs-biomedical.glb');
+preloadValidatedGLTF('/models/learning-lab/lungs-biomedical.glb');

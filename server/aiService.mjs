@@ -19,10 +19,41 @@ import { VISUALIZATION_REGISTRY, resolveRegistryVisualization } from './visualiz
 
 dotenv.config();
 
+const BUILTIN_FALLBACK_MODELS = [
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash',
+];
+
 class ScientificAiService {
   constructor() {
-    this.primaryModel = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-    this.fallbackModel = process.env.GEMINI_FALLBACK_MODEL || 'gemini-3.8-flash';
+    this.primaryModel = (process.env.GEMINI_MODEL || '').trim() || 'gemini-3.5-flash-lite';
+    this.fallbackModel = (process.env.GEMINI_FALLBACK_MODEL || '').trim() || 'gemini-3.8-flash';
+  }
+
+  /**
+   * Build an ordered, deduplicated list of candidate Gemini models.
+   * Respects simulated test models (`models/simulated-*`) so failure-path tests remain deterministic.
+   */
+  getCandidateModels() {
+    const primary = (this.primaryModel || '').trim();
+    const fallback = (this.fallbackModel || '').trim();
+    const isSimulatedTest =
+      primary.startsWith('models/simulated-') || fallback.startsWith('models/simulated-');
+
+    const envExtra = (process.env.GEMINI_FALLBACK_MODELS || '')
+      .split(',')
+      .map((m) => m.trim())
+      .filter(Boolean);
+
+    const candidates = [
+      primary,
+      fallback,
+      ...envExtra,
+      ...(isSimulatedTest ? [] : BUILTIN_FALLBACK_MODELS),
+    ].filter(Boolean);
+
+    return Array.from(new Set(candidates));
   }
 
   /**
@@ -62,6 +93,7 @@ class ScientificAiService {
       configured: this.isGenAiConfigured(),
       primaryModel: this.primaryModel,
       fallbackModel: this.fallbackModel,
+      fallbackModels: this.getCandidateModels().slice(1),
       engine: 'Google Gemini AI (Direct Conversational Intelligence)',
       ragMandatory: false,
     };
@@ -289,12 +321,13 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
   }
 
   /**
-   * Execute Gemini API call with configured model and automatic fallback on transient errors
+   * Execute Gemini API call with configured model and automatic fallback on 404 or transient errors
    */
   async executeGeminiCall({ systemInstruction, contents }) {
     const client = this.getClient();
-    const modelsToTry = [this.primaryModel, this.fallbackModel].filter(Boolean);
+    const modelsToTry = this.getCandidateModels();
 
+    const attempts = [];
     let lastError = null;
 
     for (const model of modelsToTry) {
@@ -314,33 +347,64 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
             modelUsed: model,
           };
         }
+
+        const emptyMsg = `Model "${model}" returned an empty response.`;
+        attempts.push({ model, status: 502, code: 'EMPTY_RESPONSE', message: emptyMsg });
+        lastError = new Error(emptyMsg);
       } catch (err) {
         lastError = err;
-        console.warn(`[BioSphere AI] Gemini call with model "${model}" encountered error:`, err.message);
+        const status = err.status || err.statusCode || null;
+        const rawMessage = err.message || 'Unknown upstream error';
+        attempts.push({
+          model,
+          status,
+          code: err.code || null,
+          message: rawMessage,
+        });
+        console.warn(
+          `[BioSphere AI] Gemini call with model "${model}" failed (status=${status ?? 'unknown'}): ${rawMessage}`
+        );
 
-        // If the error indicates invalid key (400 or 403 API_KEY_INVALID), don't retry models — fail immediately
-        if (
-          err.message?.includes('API_KEY_INVALID') ||
-          err.message?.includes('API key not valid') ||
-          err.status === 400 ||
-          err.status === 403
-        ) {
-          const configErr = new Error('Configured Gemini API key is invalid or unauthorized. Please verify GEMINI_API_KEY.');
+        const isInvalidKey =
+          rawMessage.includes('API_KEY_INVALID') ||
+          rawMessage.includes('API key not valid') ||
+          status === 400 ||
+          status === 401 ||
+          status === 403;
+
+        if (isInvalidKey) {
+          const configErr = new Error(
+            `Configured Gemini API key is invalid or unauthorized for model "${model}" (HTTP ${status ?? 401}): ${rawMessage}`
+          );
           configErr.code = 'INVALID_API_KEY';
           configErr.statusCode = 401;
+          configErr.details = {
+            attemptedModels: attempts.map((a) => a.model),
+            attempts,
+            upstreamStatus: status,
+            upstreamMessage: rawMessage,
+          };
           throw configErr;
         }
 
-        // On 503 (high demand) or 404 (model unavailable), continue to fallback model
+        // Continue to next fallback model on 404 (model unavailable), 429 (rate limit), 5xx, etc.
       }
     }
 
-    // If all models failed, throw descriptive error
+    // If all candidate models failed, throw descriptive error with attempted models and upstream details
+    const attemptedModels = attempts.map((a) => a.model);
+    const lastAttempt = attempts[attempts.length - 1];
     const failureErr = new Error(
-      `Gemini AI service is temporarily unavailable (${lastError?.message || 'Upstream service error'}). Please try again.`
+      `Gemini AI service failed for models [${attemptedModels.join(', ')}] (status=${lastAttempt?.status ?? 'unknown'}: ${lastError?.message || 'Upstream service error'}). Please try again.`
     );
     failureErr.code = 'GEMINI_API_FAILURE';
     failureErr.statusCode = 503;
+    failureErr.details = {
+      attemptedModels,
+      attempts,
+      lastStatus: lastAttempt?.status ?? null,
+      lastMessage: lastAttempt?.message ?? (lastError?.message || null),
+    };
     throw failureErr;
   }
 
