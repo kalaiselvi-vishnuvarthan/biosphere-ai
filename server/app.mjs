@@ -26,8 +26,7 @@ export function ensureBackendInitialized() {
     initPromise = (async () => {
       try {
         await runAllTursoMigrations();
-        const health = await checkAllTursoHealth();
-        return health;
+        return true;
       } catch (err) {
         console.warn(`[BioSphere AI Backend] Turso initialization note: ${err.message}`);
         return null;
@@ -46,8 +45,8 @@ app.use(cors({
 app.use(express.json());
 app.use(cookieParser());
 
-// Ensure Turso chat shards are migrated before serving chat endpoints in serverless mode
-app.use('/api/chat', async (_req, _res, next) => {
+// Ensure Turso chat shards are migrated only for endpoints that persist or read chat history
+app.use(['/api/chat/conversations', '/api/chat/feedback', '/api/chat/usage'], async (_req, _res, next) => {
   await ensureBackendInitialized();
   next();
 });
@@ -75,6 +74,19 @@ app.use('/api', (_req, res) => {
   res.status(404).json({
     success: false,
     error: 'API endpoint not found.',
+  });
+});
+
+// Ensure Express middleware/body-parser errors on /api/* return JSON instead of HTML
+app.use('/api', (err, _req, res, _next) => {
+  const statusCode = Number.isInteger(err?.status)
+    ? err.status
+    : Number.isInteger(err?.statusCode)
+      ? err.statusCode
+      : 500;
+  res.status(statusCode).json({
+    success: false,
+    error: err?.message || 'Unexpected API server error.',
   });
 });
 

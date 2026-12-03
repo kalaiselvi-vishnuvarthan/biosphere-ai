@@ -482,7 +482,7 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
       }
     } catch (err: any) {
       console.error('Error sending query to AI Tutor:', err);
-      showToast('Error communicating with AI service. Please retry.');
+      showToast(err?.message || 'Error communicating with AI service. Please retry.');
     } finally {
       setLoading(false);
     }

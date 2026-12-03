@@ -60,7 +60,7 @@ class ScientificAiService {
    * Securely retrieve the active Gemini API key from server environment
    */
   getApiKey() {
-    return process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+    return (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
   }
 
   /**

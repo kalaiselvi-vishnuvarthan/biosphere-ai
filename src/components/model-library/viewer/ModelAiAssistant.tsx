@@ -160,11 +160,10 @@ export const ModelAiAssistant: React.FC<ModelAiAssistantProps> = ({
         }),
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP error ${response.status}`);
-      }
-
       const data = await parseJsonResponse<any>(response, '/api/chat/ask');
+      if (!response.ok || !data?.success) {
+        throw new Error(data?.error || `HTTP error ${response.status}`);
+      }
       const tutorMsg: ChatMessage = {
         id: `tutor-${Date.now()}`,
         sender: 'tutor',

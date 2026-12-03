@@ -36,6 +36,7 @@ interface IntegratedLearningWorkspaceProps {
   initialPrompt?: string;
   initialDisciplineId?: string;
   onOpenLesson?: (topicId: string) => void;
+  onSwitchToAiMode?: () => void;
   onOpenAuth?: (mode?: 'login' | 'register') => void;
 }
 
@@ -44,6 +45,7 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
   initialPrompt,
   initialDisciplineId = 'central',
   onOpenLesson,
+  onSwitchToAiMode,
   onOpenAuth
 }) => {
   // --------------------------------------------------------------------------
@@ -1006,7 +1008,13 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
         <MicroscopicAnatomyModal
           initialSpecimenId={activeMicroscopicSpecimenId}
           onClose={() => setMicroscopicModalOpen(false)}
-          onAskAiTutor={prompt => handleSendMessage(prompt)}
+          onAskAiTutor={prompt => {
+            if (viewMode === '3d-only') {
+              onSwitchToAiMode?.();
+            }
+            setMobileTab('chat');
+            handleSendMessage(prompt);
+          }}
         />
       )}
 

@@ -177,6 +177,7 @@ export function App() {
               initialPrompt={tutorInitialPrompt}
               initialDisciplineId={tutorDisciplineId}
               onOpenLesson={topicId => handleNavigate('library', { topicId })}
+              onSwitchToAiMode={() => setCurrentRoute('3d-ai')}
               onOpenAuth={(mode = 'login') => {
                 setAuthInitialMode(mode);
                 setAuthModalOpen(true);
