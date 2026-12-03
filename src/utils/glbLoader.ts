@@ -48,14 +48,17 @@ export function assertValidGlbBuffer(
   }
 }
 
-/**
- * Fetch and validate a full `.glb` binary asset buffer.
- */
-export async function fetchValidatedGlbBuffer(
+function withCacheBust(url: string): string {
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}_glb_v=${Date.now()}`;
+}
+
+async function fetchAndAssertGlbBuffer(
   url: string,
-  label = '3D GLB model'
+  label: string,
+  cacheMode: RequestCache
 ): Promise<ArrayBuffer> {
-  const response = await fetch(url);
+  const response = await fetch(url, { cache: cacheMode });
   if (!response.ok) {
     const msg = `Failed to load ${label} at "${url}": HTTP ${response.status}`;
     console.error(`[GLB Loader] ${msg}`);
@@ -72,6 +75,24 @@ export async function fetchValidatedGlbBuffer(
   const buffer = await response.arrayBuffer();
   assertValidGlbBuffer(buffer, url, label);
   return buffer;
+}
+
+/**
+ * Fetch and validate a full `.glb` binary asset buffer.
+ * Uses conditional revalidation first and automatically retries with a cache-busted
+ * `no-store` request if an older immutable browser cache entry returns an LFS pointer or HTML.
+ */
+export async function fetchValidatedGlbBuffer(
+  url: string,
+  label = '3D GLB model'
+): Promise<ArrayBuffer> {
+  try {
+    return await fetchAndAssertGlbBuffer(url, label, 'no-cache');
+  } catch (firstErr) {
+    const bustUrl = withCacheBust(url);
+    console.warn(`[GLB Loader] Re-fetching ${label} with cache bypass (${bustUrl}) after failure:`, firstErr);
+    return await fetchAndAssertGlbBuffer(bustUrl, label, 'no-store');
+  }
 }
 
 /**

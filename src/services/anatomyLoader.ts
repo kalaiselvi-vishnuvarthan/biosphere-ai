@@ -12,7 +12,7 @@ export interface LoadedModelResult {
 }
 
 async function fetchAtlasJson(path: string): Promise<AtlasData> {
-  const response = await fetch(path);
+  const response = await fetch(path, { cache: 'no-cache' });
   if (!response.ok) {
     const msg = `Failed to load new male atlas from ${path}: HTTP ${response.status}. The old male model was removed and no fallback is permitted.`;
     console.error(`[AnatomyLoader] ${msg}`);
