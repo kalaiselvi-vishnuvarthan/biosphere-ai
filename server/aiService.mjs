@@ -68,21 +68,56 @@ class ScientificAiService {
    */
   isGenAiConfigured() {
     const key = this.getApiKey();
-    return Boolean(key && typeof key === 'string' && key.trim().length > 10);
+    return Boolean(
+      key &&
+      typeof key === 'string' &&
+      key.trim().length > 10 &&
+      !key.startsWith('your_')
+    );
+  }
+
+  /**
+   * Extract clean structured upstream details from Google GenAI SDK errors
+   */
+  extractUpstreamError(err) {
+    const rawMessage = err?.message || 'Unknown upstream error';
+    let parsed = null;
+    try {
+      const jsonStart = rawMessage.indexOf('{');
+      if (jsonStart !== -1) {
+        parsed = JSON.parse(rawMessage.slice(jsonStart));
+      }
+    } catch {
+      parsed = null;
+    }
+
+    const errorObj = parsed?.error || parsed || {};
+    const status = Number(errorObj.code || err?.status || err?.statusCode) || null;
+    const rpcStatus = typeof errorObj.status === 'string' ? errorObj.status : null;
+    const cleanMessage =
+      typeof errorObj.message === 'string' && errorObj.message.trim()
+        ? errorObj.message.trim()
+        : rawMessage;
+    const reason = Array.isArray(errorObj.details)
+      ? errorObj.details.find((d) => typeof d?.reason === 'string')?.reason || null
+      : null;
+
+    return { status, rpcStatus, reason, cleanMessage, rawMessage };
   }
 
   /**
    * Get an initialized GoogleGenAI client instance
    */
   getClient() {
-    const apiKey = this.getApiKey();
-    if (!apiKey) {
-      const err = new Error('Gemini API key is not configured on the server. Please set GEMINI_API_KEY in the server environment (.env).');
+    if (!this.isGenAiConfigured()) {
+      const err = new Error(
+        'Gemini API key is not configured on the server. Please set a valid GEMINI_API_KEY in .env or Vercel Environment Variables.'
+      );
       err.code = 'CONFIG_MISSING_API_KEY';
       err.statusCode = 503;
       throw err;
     }
-    return new GoogleGenAI({ apiKey });
+    return new GoogleGenAI({ apiKey: this.getApiKey() });
   }
 
   /**
@@ -353,28 +388,27 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
         lastError = new Error(emptyMsg);
       } catch (err) {
         lastError = err;
-        const status = err.status || err.statusCode || null;
-        const rawMessage = err.message || 'Unknown upstream error';
+        const { status, rpcStatus, reason, cleanMessage, rawMessage } = this.extractUpstreamError(err);
         attempts.push({
           model,
           status,
-          code: err.code || null,
-          message: rawMessage,
+          code: err.code || rpcStatus || null,
+          reason,
+          message: cleanMessage,
         });
         console.warn(
-          `[BioSphere AI] Gemini call with model "${model}" failed (status=${status ?? 'unknown'}): ${rawMessage}`
+          `[BioSphere AI] Gemini call with model "${model}" failed (status=${status ?? 'unknown'}, rpc=${rpcStatus ?? 'none'}): ${cleanMessage}`
         );
 
-        const isInvalidKey =
-          rawMessage.includes('API_KEY_INVALID') ||
-          rawMessage.includes('API key not valid') ||
-          status === 400 ||
+        const isKeyRejected =
+          reason === 'API_KEY_INVALID' ||
+          /api key not valid/i.test(cleanMessage) ||
           status === 401 ||
-          status === 403;
+          (status === 400 && /api_key|api key/i.test(rawMessage));
 
-        if (isInvalidKey) {
+        if (isKeyRejected) {
           const configErr = new Error(
-            `Configured Gemini API key is invalid or unauthorized for model "${model}" (HTTP ${status ?? 401}): ${rawMessage}`
+            `Configured GEMINI_API_KEY was rejected for model "${model}" (HTTP ${status ?? 401}): ${cleanMessage}`
           );
           configErr.code = 'INVALID_API_KEY';
           configErr.statusCode = 401;
@@ -382,28 +416,50 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
             attemptedModels: attempts.map((a) => a.model),
             attempts,
             upstreamStatus: status,
-            upstreamMessage: rawMessage,
+            upstreamRpcStatus: rpcStatus,
+            upstreamMessage: cleanMessage,
           };
           throw configErr;
         }
 
-        // Continue to next fallback model on 404 (model unavailable), 429 (rate limit), 5xx, etc.
+        // Continue to next fallback model on 403/404/429/5xx so free-tier or regional fallbacks are tried
       }
     }
 
-    // If all candidate models failed, throw descriptive error with attempted models and upstream details
+    // All candidate models failed — return accurate status code & clean diagnostic message
     const attemptedModels = attempts.map((a) => a.model);
     const lastAttempt = attempts[attempts.length - 1];
+    const finalStatus = lastAttempt?.status;
+    const finalRpc = lastAttempt?.code;
+    const cleanFinalMsg = lastAttempt?.message || lastError?.message || 'Upstream service error';
+
+    let errorCode = 'GEMINI_API_FAILURE';
+    let httpStatus = 503;
+    let headline = `Gemini AI service failed for models [${attemptedModels.join(', ')}]`;
+
+    if (finalStatus === 403 || finalRpc === 'PERMISSION_DENIED') {
+      errorCode = 'GEMINI_BILLING_OR_PERMISSION_DENIED';
+      httpStatus = 403;
+      headline = `Gemini API permission/billing error for [${attemptedModels.join(', ')}]`;
+    } else if (finalStatus === 429 || finalRpc === 'RESOURCE_EXHAUSTED') {
+      errorCode = 'GEMINI_QUOTA_EXCEEDED';
+      httpStatus = 429;
+      headline = `Gemini API quota or rate limit exceeded for [${attemptedModels.join(', ')}]`;
+    } else if (finalStatus === 400 || finalRpc === 'INVALID_ARGUMENT') {
+      errorCode = 'GEMINI_INVALID_REQUEST';
+      httpStatus = 400;
+    }
+
     const failureErr = new Error(
-      `Gemini AI service failed for models [${attemptedModels.join(', ')}] (status=${lastAttempt?.status ?? 'unknown'}: ${lastError?.message || 'Upstream service error'}). Please try again.`
+      `${headline} (HTTP ${finalStatus ?? 'unknown'}): ${cleanFinalMsg}`
     );
-    failureErr.code = 'GEMINI_API_FAILURE';
-    failureErr.statusCode = 503;
+    failureErr.code = errorCode;
+    failureErr.statusCode = httpStatus;
     failureErr.details = {
       attemptedModels,
       attempts,
-      lastStatus: lastAttempt?.status ?? null,
-      lastMessage: lastAttempt?.message ?? (lastError?.message || null),
+      lastStatus: finalStatus ?? null,
+      lastMessage: cleanFinalMsg,
     };
     throw failureErr;
   }
