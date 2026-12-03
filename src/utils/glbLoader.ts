@@ -85,6 +85,7 @@ export function validateGlbUrlCached(url: string): Promise<void> {
   const checkPromise = (async () => {
     const response = await fetch(url, {
       headers: { Range: 'bytes=0-63' },
+      cache: 'no-store',
     });
 
     if (!response.ok && response.status !== 206) {
