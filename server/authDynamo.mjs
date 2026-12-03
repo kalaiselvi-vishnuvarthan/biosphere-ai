@@ -17,9 +17,107 @@ import {
 } from '@aws-sdk/lib-dynamodb';
 import dotenv from 'dotenv';
 import { localStore } from './localAuthStore.mjs';
+import { tursoAuthStore } from './tursoAuthStore.mjs';
 import { calculateShardNumber } from './tursoClient.mjs';
 
 dotenv.config();
+
+let dynamoUnavailableUntil = 0;
+
+function isDynamoSkipped() {
+  return Date.now() < dynamoUnavailableUntil;
+}
+
+function noteDynamoFailure(op, err) {
+  const msg = err?.message || '';
+  const name = err?.name || '';
+  if (
+    msg.includes('service control policy') ||
+    msg.includes('explicit deny') ||
+    msg.includes('security token included in the request is invalid') ||
+    msg.includes('MissingAuthenticationToken') ||
+    name === 'UnrecognizedClientException' ||
+    name === 'InvalidClientTokenId' ||
+    name === 'ExpiredTokenException' ||
+    name === 'CredentialsProviderError'
+  ) {
+    dynamoUnavailableUntil = Date.now() + 120000;
+  }
+  console.warn(`[BioSphere AI Auth] DynamoDB ${op} fallback (${msg}).`);
+}
+
+export function signStatelessOtpToken(record) {
+  try {
+    const payload = Buffer.from(
+      JSON.stringify({
+        identifier: record.identifier,
+        email: record.email,
+        type: record.type,
+        codeHash: record.codeHash,
+        salt: record.salt,
+        attempts: record.attempts || 0,
+        maxAttempts: record.maxAttempts || 5,
+        isVerified: Boolean(record.isVerified),
+        resendCooldownUntil: record.resendCooldownUntil,
+        expiresAt: record.expiresAt,
+        pendingData: record.pendingData || null,
+      })
+    ).toString('base64url');
+    const sig = crypto.createHmac('sha256', HMAC_SECRET).update(`otp:${payload}`).digest('base64url');
+    return `${payload}.${sig}`;
+  } catch {
+    return null;
+  }
+}
+
+export function verifyStatelessOtpToken(token, expectedEmail, expectedType) {
+  if (!token || typeof token !== 'string' || !token.includes('.')) return null;
+  const [payload, sig] = token.split('.');
+  if (!payload || !sig) return null;
+  const expectedSig = crypto.createHmac('sha256', HMAC_SECRET).update(`otp:${payload}`).digest('base64url');
+  if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (expectedEmail && parsed.email !== normalizeEmail(expectedEmail)) return null;
+    if (expectedType && parsed.type !== expectedType) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function signStatelessSessionToken({ userId, isGuest = false, expiresAt }) {
+  const payload = Buffer.from(
+    JSON.stringify({ sessionId: generateSessionId(), userId, isGuest: Boolean(isGuest), expiresAt })
+  ).toString('base64url');
+  const sig = crypto.createHmac('sha256', HMAC_SECRET).update(`sess:${payload}`).digest('base64url');
+  return `sess_v1.${payload}.${sig}`;
+}
+
+export function verifyStatelessSessionToken(token) {
+  if (!token || typeof token !== 'string' || !token.startsWith('sess_v1.')) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [, payload, sig] = parts;
+  const expectedSig = crypto.createHmac('sha256', HMAC_SECRET).update(`sess:${payload}`).digest('base64url');
+  if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!parsed?.userId || Date.now() > Number(parsed.expiresAt || 0)) return null;
+    return {
+      sessionId: token,
+      userId: parsed.userId,
+      isGuest: Boolean(parsed.isGuest),
+      expiresAt: Number(parsed.expiresAt),
+    };
+  } catch {
+    return null;
+  }
+}
 
 const HMAC_SECRET = process.env.AUTH_HMAC_SECRET || 'biosphere-auth-secret-key-3databases-2026';
 const region = process.env.AWS_REGION || 'us-east-1';
@@ -241,18 +339,23 @@ export async function isEmailAvailable(normalizedEmail) {
   const norm = normalizeEmail(normalizedEmail);
   if (!norm) return false;
 
-  try {
-    const res = await docClient.send(
-      new GetCommand({
-        TableName: TABLE_IDENTITIES,
-        Key: { identityKey: `EMAIL#${norm}` },
-      })
-    );
-    return !res.Item;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB email check fallback (${err.message}). Using local store.`);
-    return localStore.isEmailAvailable(norm);
+  if (!isDynamoSkipped()) {
+    try {
+      const res = await docClient.send(
+        new GetCommand({
+          TableName: TABLE_IDENTITIES,
+          Key: { identityKey: `EMAIL#${norm}` },
+        })
+      );
+      return !res.Item;
+    } catch (err) {
+      noteDynamoFailure('isEmailAvailable', err);
+    }
   }
+
+  const tursoAvail = await tursoAuthStore.isEmailAvailable(norm);
+  if (tursoAvail === false) return false;
+  return localStore.isEmailAvailable(norm);
 }
 
 // ============================================================================
@@ -291,50 +394,59 @@ export async function storeVerificationCode({
     createdAt: now,
   };
 
-  try {
-    await docClient.send(
-      new PutCommand({
-        TableName: TABLE_VERIFICATIONS,
-        Item: record,
-      })
-    );
-    return record;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB storeVerificationCode fallback (${err.message}). Using local store.`);
-    localStore.storeVerificationCode({
-      email: identifier,
-      type,
-      codeHash,
-      salt,
-      devCode: code.trim(),
-      expiresAt,
-      resendCooldownUntil,
-      pendingData,
-      maxAttempts: 5,
-    });
-    return { ...record, devCode: code.trim() };
+  if (!isDynamoSkipped()) {
+    try {
+      await docClient.send(
+        new PutCommand({
+          TableName: TABLE_VERIFICATIONS,
+          Item: record,
+        })
+      );
+      return record;
+    } catch (err) {
+      noteDynamoFailure('storeVerificationCode', err);
+    }
   }
+
+  await tursoAuthStore.storeVerificationCode({ ...record, isVerified: false });
+  localStore.storeVerificationCode({
+    email: identifier,
+    type,
+    codeHash,
+    salt,
+    devCode: code.trim(),
+    expiresAt,
+    resendCooldownUntil,
+    pendingData,
+    maxAttempts: 5,
+  });
+  return { ...record, devCode: code.trim() };
 }
 
 /**
- * Fetch a verification code record from DynamoDB with fallback.
+ * Fetch a verification code record from DynamoDB -> Turso -> local store.
  */
 export async function getVerificationCodeRecord(email, type = 'register') {
   const normEmail = normalizeEmail(email);
   const identifier = `${type}:${normEmail}`;
 
-  try {
-    const res = await docClient.send(
-      new GetCommand({
-        TableName: TABLE_VERIFICATIONS,
-        Key: { identifier },
-      })
-    );
-    return res.Item || null;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB getVerificationCodeRecord fallback (${err.message}). Using local store.`);
-    return localStore.getVerificationCode(identifier);
+  if (!isDynamoSkipped()) {
+    try {
+      const res = await docClient.send(
+        new GetCommand({
+          TableName: TABLE_VERIFICATIONS,
+          Key: { identifier },
+        })
+      );
+      return res.Item || null;
+    } catch (err) {
+      noteDynamoFailure('getVerificationCodeRecord', err);
+    }
   }
+
+  const tursoRecord = await tursoAuthStore.getVerificationCode(identifier);
+  if (tursoRecord) return tursoRecord;
+  return localStore.getVerificationCode(identifier);
 }
 
 /**
@@ -344,17 +456,22 @@ export async function invalidateVerificationCode(email, type = 'register') {
   const normEmail = normalizeEmail(email);
   const identifier = `${type}:${normEmail}`;
 
-  try {
-    await docClient.send(
-      new DeleteCommand({
-        TableName: TABLE_VERIFICATIONS,
-        Key: { identifier },
-      })
-    );
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB invalidateVerificationCode fallback (${err.message}). Using local store.`);
-    localStore.invalidateVerificationCode(identifier);
+  if (!isDynamoSkipped()) {
+    try {
+      await docClient.send(
+        new DeleteCommand({
+          TableName: TABLE_VERIFICATIONS,
+          Key: { identifier },
+        })
+      );
+      return;
+    } catch (err) {
+      noteDynamoFailure('invalidateVerificationCode', err);
+    }
   }
+
+  await tursoAuthStore.invalidateVerificationCode(identifier);
+  localStore.invalidateVerificationCode(identifier);
 }
 
 /**
@@ -364,49 +481,58 @@ export async function incrementVerificationAttempts(email, type = 'register') {
   const normEmail = normalizeEmail(email);
   const identifier = `${type}:${normEmail}`;
 
-  try {
-    const res = await docClient.send(
-      new UpdateCommand({
-        TableName: TABLE_VERIFICATIONS,
-        Key: { identifier },
-        UpdateExpression: 'SET attempts = if_not_exists(attempts, :zero) + :inc',
-        ExpressionAttributeValues: {
-          ':zero': 0,
-          ':inc': 1,
-        },
-        ReturnValues: 'UPDATED_NEW',
-      })
-    );
-    return res.Attributes?.attempts || 1;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB incrementVerificationAttempts fallback (${err.message}). Using local store.`);
-    return localStore.incrementVerificationAttempts(identifier);
+  if (!isDynamoSkipped()) {
+    try {
+      const res = await docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_VERIFICATIONS,
+          Key: { identifier },
+          UpdateExpression: 'SET attempts = if_not_exists(attempts, :zero) + :inc',
+          ExpressionAttributeValues: {
+            ':zero': 0,
+            ':inc': 1,
+          },
+          ReturnValues: 'UPDATED_NEW',
+        })
+      );
+      return res.Attributes?.attempts || 1;
+    } catch (err) {
+      noteDynamoFailure('incrementVerificationAttempts', err);
+    }
   }
+
+  const tursoCount = await tursoAuthStore.incrementVerificationAttempts(identifier);
+  const localCount = localStore.incrementVerificationAttempts(identifier);
+  return tursoCount ?? localCount;
 }
 
 /**
- * Mark a verification code as verified in DynamoDB or local fallback.
+ * Mark a verification code as verified in DynamoDB, Turso, or local fallback.
  */
 export async function markVerificationCodeVerified(email, type = 'register') {
   const normEmail = normalizeEmail(email);
   const identifier = `${type}:${normEmail}`;
 
-  try {
-    await docClient.send(
-      new UpdateCommand({
-        TableName: TABLE_VERIFICATIONS,
-        Key: { identifier },
-        UpdateExpression: 'SET isVerified = :val',
-        ExpressionAttributeValues: {
-          ':val': true,
-        },
-      })
-    );
-    return true;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB markVerificationCodeVerified fallback (${err.message}). Using local store.`);
-    return localStore.markVerificationCodeVerified(identifier);
+  if (!isDynamoSkipped()) {
+    try {
+      await docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_VERIFICATIONS,
+          Key: { identifier },
+          UpdateExpression: 'SET isVerified = :val',
+          ExpressionAttributeValues: {
+            ':val': true,
+          },
+        })
+      );
+      return true;
+    } catch (err) {
+      noteDynamoFailure('markVerificationCodeVerified', err);
+    }
   }
+
+  await tursoAuthStore.markVerificationCodeVerified(identifier);
+  return localStore.markVerificationCodeVerified(identifier);
 }
 
 // ============================================================================
@@ -427,166 +553,179 @@ export async function createUserWithIdentities(pendingData) {
   const userId = `usr_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
 
-  // Concurrency-safe monotonic registration sequence & permanent shard assignment
-  let registrationSequence = 1;
-  try {
-    const seqRes = await docClient.send(
-      new UpdateCommand({
-        TableName: TABLE_USERS,
-        Key: { userId: '__METADATA_REGISTRATION_SEQUENCE__' },
-        UpdateExpression: 'SET currentSequence = if_not_exists(currentSequence, :zero) + :inc',
-        ExpressionAttributeValues: { ':zero': 0, ':inc': 1 },
-        ReturnValues: 'UPDATED_NEW',
-      })
-    );
-    registrationSequence = seqRes.Attributes?.currentSequence || 1;
-  } catch (seqErr) {
-    // Falls through, local fallback or default
-  }
-  const shardNumber = calculateShardNumber(registrationSequence);
-
-  const userItem = {
-    userId,
-    fullName: fullName.trim(),
-    email: email.trim(),
-    normalizedEmail,
-    passwordHash,
-    isEmailVerified: true,
-    status: 'active',
-    createdAt: now,
-    updatedAt: now,
-    streakDays: 1,
-    roles: ['student'],
-    registrationSequence,
-    shardNumber,
-    preferences: {
-      theme: 'dark',
-      difficultyLevel: 'foundation',
-      autoRotate3D: false,
-    },
-  };
-
-  const transactItems = [
-    {
-      Put: {
-        TableName: TABLE_USERS,
-        Item: userItem,
-        ConditionExpression: 'attribute_not_exists(userId)',
-      },
-    },
-    {
-      Put: {
-        TableName: TABLE_IDENTITIES,
-        Item: {
-          identityKey: `EMAIL#${normalizedEmail}`,
-          userId,
-          createdAt: now,
+  if (!isDynamoSkipped()) {
+    let registrationSequence = 1;
+    try {
+      const seqRes = await docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_USERS,
+          Key: { userId: '__METADATA_REGISTRATION_SEQUENCE__' },
+          UpdateExpression: 'SET currentSequence = if_not_exists(currentSequence, :zero) + :inc',
+          ExpressionAttributeValues: { ':zero': 0, ':inc': 1 },
+          ReturnValues: 'UPDATED_NEW',
+        })
+      );
+      registrationSequence = seqRes.Attributes?.currentSequence || 1;
+      const shardNumber = calculateShardNumber(registrationSequence);
+      const userItem = {
+        userId,
+        fullName: fullName.trim(),
+        email: email.trim(),
+        normalizedEmail,
+        passwordHash,
+        isEmailVerified: true,
+        status: 'active',
+        createdAt: now,
+        updatedAt: now,
+        streakDays: 1,
+        roles: ['student'],
+        registrationSequence,
+        shardNumber,
+        preferences: {
+          theme: 'dark',
+          difficultyLevel: 'foundation',
+          autoRotate3D: false,
         },
-        ConditionExpression: 'attribute_not_exists(identityKey)',
-      },
-    },
-  ];
-
-  try {
-    await docClient.send(
-      new TransactWriteCommand({
-        TransactItems: transactItems,
-      })
-    );
-    return userItem;
-  } catch (err) {
-    if (err.name === 'TransactionCanceledException') {
-      throw new Error('An account with this email address has already been registered. Please log in.');
+      };
+      await docClient.send(
+        new TransactWriteCommand({
+          TransactItems: [
+            {
+              Put: {
+                TableName: TABLE_USERS,
+                Item: userItem,
+                ConditionExpression: 'attribute_not_exists(userId)',
+              },
+            },
+            {
+              Put: {
+                TableName: TABLE_IDENTITIES,
+                Item: {
+                  identityKey: `EMAIL#${normalizedEmail}`,
+                  userId,
+                  createdAt: now,
+                },
+                ConditionExpression: 'attribute_not_exists(identityKey)',
+              },
+            },
+          ],
+        })
+      );
+      return userItem;
+    } catch (err) {
+      if (err.name === 'TransactionCanceledException') {
+        throw new Error('An account with this email address has already been registered. Please log in.');
+      }
+      noteDynamoFailure('createUserWithIdentities', err);
     }
-    console.warn(`[BioSphere AI Auth] DynamoDB createUserWithIdentities fallback (${err.message}). Using local store.`);
-    return localStore.createUser(pendingData);
   }
+
+  const tursoUser = await tursoAuthStore.createUserWithIdentities(pendingData);
+  if (tursoUser) {
+    return tursoUser;
+  }
+  return localStore.createUser(pendingData);
 }
 
 /**
- * Find user by email using identity mapping with fallback.
+ * Find user by email using identity mapping with Turso + local fallback.
  */
 export async function findUserByIdentifier(rawIdentifier) {
   const norm = (rawIdentifier || '').trim().toLowerCase();
   if (!norm) return null;
 
-  try {
-    const mappingRes = await docClient.send(
-      new GetCommand({
-        TableName: TABLE_IDENTITIES,
-        Key: { identityKey: `EMAIL#${norm}` },
-      })
-    );
+  if (!isDynamoSkipped()) {
+    try {
+      const mappingRes = await docClient.send(
+        new GetCommand({
+          TableName: TABLE_IDENTITIES,
+          Key: { identityKey: `EMAIL#${norm}` },
+        })
+      );
 
-    if (!mappingRes.Item || !mappingRes.Item.userId) {
-      return null;
+      if (!mappingRes.Item || !mappingRes.Item.userId) {
+        return null;
+      }
+
+      const userRes = await docClient.send(
+        new GetCommand({
+          TableName: TABLE_USERS,
+          Key: { userId: mappingRes.Item.userId },
+        })
+      );
+
+      return userRes.Item || null;
+    } catch (err) {
+      noteDynamoFailure('findUserByIdentifier', err);
     }
-
-    const userRes = await docClient.send(
-      new GetCommand({
-        TableName: TABLE_USERS,
-        Key: { userId: mappingRes.Item.userId },
-      })
-    );
-
-    return userRes.Item || null;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB findUserByIdentifier fallback (${err.message}). Using local store.`);
-    return localStore.findUserByIdentifier(norm);
   }
+
+  const tursoUser = await tursoAuthStore.findUserByIdentifier(norm);
+  if (tursoUser) return tursoUser;
+  return localStore.findUserByIdentifier(norm);
 }
 
 /**
- * Find user by ID with fallback.
+ * Find user by ID with Turso + local fallback.
  */
 export async function findUserById(userId) {
   if (!userId) return null;
 
-  try {
-    const res = await docClient.send(
-      new GetCommand({
-        TableName: TABLE_USERS,
-        Key: { userId },
-      })
-    );
-    const item = res.Item;
-    if (item && (!item.shardNumber || !item.registrationSequence)) {
-      if (!item.registrationSequence) item.registrationSequence = 1;
-      if (!item.shardNumber) item.shardNumber = calculateShardNumber(item.registrationSequence);
+  if (!isDynamoSkipped()) {
+    try {
+      const res = await docClient.send(
+        new GetCommand({
+          TableName: TABLE_USERS,
+          Key: { userId },
+        })
+      );
+      const item = res.Item;
+      if (item && (!item.shardNumber || !item.registrationSequence)) {
+        if (!item.registrationSequence) item.registrationSequence = 1;
+        if (!item.shardNumber) item.shardNumber = calculateShardNumber(item.registrationSequence);
+      }
+      return item || null;
+    } catch (err) {
+      noteDynamoFailure('findUserById', err);
     }
-    return item || null;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB findUserById fallback (${err.message}). Using local store.`);
-    return localStore.findUserById(userId);
   }
+
+  const tursoUser = await tursoAuthStore.findUserById(userId);
+  if (tursoUser) return tursoUser;
+  return localStore.findUserById(userId);
 }
 
 /**
- * Update user's password hash with fallback.
+ * Update user's password hash with Turso + local fallback.
  */
 export async function updateUserPassword(userId, newPasswordHash) {
   const now = new Date().toISOString();
 
-  try {
-    await docClient.send(
-      new UpdateCommand({
-        TableName: TABLE_USERS,
-        Key: { userId },
-        UpdateExpression: 'SET passwordHash = :p, updatedAt = :u',
-        ExpressionAttributeValues: {
-          ':p': newPasswordHash,
-          ':u': now,
-        },
-      })
-    );
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB updateUserPassword fallback (${err.message}). Using local store.`);
-    localStore.updateUserPassword(userId, newPasswordHash);
+  if (!isDynamoSkipped()) {
+    try {
+      await docClient.send(
+        new UpdateCommand({
+          TableName: TABLE_USERS,
+          Key: { userId },
+          UpdateExpression: 'SET passwordHash = :p, updatedAt = :u',
+          ExpressionAttributeValues: {
+            ':p': newPasswordHash,
+            ':u': now,
+          },
+        })
+      );
+      return;
+    } catch (err) {
+      noteDynamoFailure('updateUserPassword', err);
+    }
   }
+
+  await tursoAuthStore.updateUserPassword(userId, newPasswordHash);
+  localStore.updateUserPassword(userId, newPasswordHash);
 }
 
 // ============================================================================
-// Secure Server Sessions with Fallback
+// Secure Server Sessions with Turso & Stateless HMAC Fallback
 // ============================================================================
 
 /**
@@ -607,65 +746,93 @@ export async function createSession({ userId, isGuest = false, userAgent = '', i
     expiresAt,
   };
 
-  try {
-    await docClient.send(
-      new PutCommand({
-        TableName: TABLE_SESSIONS,
-        Item: sessionItem,
-      })
-    );
-    return sessionItem;
-  } catch (err) {
-    console.warn(`[BioSphere AI Auth] DynamoDB createSession fallback (${err.message}). Using local store.`);
-    const localSessId = localStore.createSession({ userId, isGuest });
-    return { ...sessionItem, sessionId: localSessId };
+  if (!isDynamoSkipped()) {
+    try {
+      await docClient.send(
+        new PutCommand({
+          TableName: TABLE_SESSIONS,
+          Item: sessionItem,
+        })
+      );
+      return sessionItem;
+    } catch (err) {
+      noteDynamoFailure('createSession', err);
+    }
   }
+
+  const savedInTurso = await tursoAuthStore.createSession(sessionItem);
+  if (savedInTurso) {
+    return sessionItem;
+  }
+
+  const localSessId = localStore.createSession({ userId, isGuest });
+  if (process.env.VERCEL || process.env.VERCEL_ENV || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    const statelessId = signStatelessSessionToken({ userId, isGuest, expiresAt });
+    return { ...sessionItem, sessionId: statelessId };
+  }
+  return { ...sessionItem, sessionId: localSessId };
 }
 
 /**
- * Retrieve session by ID with fallback.
+ * Retrieve session by ID with Turso, stateless token, and local fallback.
  */
 export async function getSession(sessionId) {
   if (!sessionId) return null;
 
-  try {
-    const res = await docClient.send(
-      new GetCommand({
-        TableName: TABLE_SESSIONS,
-        Key: { sessionId },
-      })
-    );
-
-    const session = res.Item;
-    if (!session) return null;
-
-    if (Date.now() > session.expiresAt) {
-      await deleteSession(sessionId);
-      return null;
-    }
-
-    return session;
-  } catch (err) {
-    return localStore.getSession(sessionId);
+  if (sessionId.startsWith('sess_v1.')) {
+    return verifyStatelessSessionToken(sessionId);
   }
+
+  if (!isDynamoSkipped()) {
+    try {
+      const res = await docClient.send(
+        new GetCommand({
+          TableName: TABLE_SESSIONS,
+          Key: { sessionId },
+        })
+      );
+
+      const session = res.Item;
+      if (!session) return null;
+
+      if (Date.now() > session.expiresAt) {
+        await deleteSession(sessionId);
+        return null;
+      }
+
+      return session;
+    } catch (err) {
+      noteDynamoFailure('getSession', err);
+    }
+  }
+
+  const tursoSess = await tursoAuthStore.getSession(sessionId);
+  if (tursoSess) return tursoSess;
+  return localStore.getSession(sessionId);
 }
 
 /**
  * Delete session with fallback.
  */
 export async function deleteSession(sessionId) {
-  if (!sessionId) return;
+  if (!sessionId || sessionId.startsWith('sess_v1.')) return;
 
-  try {
-    await docClient.send(
-      new DeleteCommand({
-        TableName: TABLE_SESSIONS,
-        Key: { sessionId },
-      })
-    );
-  } catch (err) {
-    localStore.deleteSession(sessionId);
+  if (!isDynamoSkipped()) {
+    try {
+      await docClient.send(
+        new DeleteCommand({
+          TableName: TABLE_SESSIONS,
+          Key: { sessionId },
+        })
+      );
+      return;
+    } catch (err) {
+      noteDynamoFailure('deleteSession', err);
+    }
   }
+
+  await tursoAuthStore.deleteSession(sessionId);
+  localStore.deleteSession(sessionId);
 }
 
 /**
@@ -674,23 +841,29 @@ export async function deleteSession(sessionId) {
 export async function revokeAllUserSessions(userId) {
   if (!userId) return;
 
-  try {
-    const scanRes = await docClient.send(
-      new ScanCommand({
-        TableName: TABLE_SESSIONS,
-        FilterExpression: 'userId = :uid',
-        ExpressionAttributeValues: { ':uid': userId },
-      })
-    );
+  if (!isDynamoSkipped()) {
+    try {
+      const scanRes = await docClient.send(
+        new ScanCommand({
+          TableName: TABLE_SESSIONS,
+          FilterExpression: 'userId = :uid',
+          ExpressionAttributeValues: { ':uid': userId },
+        })
+      );
 
-    if (scanRes.Items && scanRes.Items.length > 0) {
-      for (const item of scanRes.Items) {
-        await deleteSession(item.sessionId);
+      if (scanRes.Items && scanRes.Items.length > 0) {
+        for (const item of scanRes.Items) {
+          await deleteSession(item.sessionId);
+        }
       }
+      return;
+    } catch (err) {
+      noteDynamoFailure('revokeAllUserSessions', err);
     }
-  } catch (err) {
-    localStore.revokeAllUserSessions(userId);
   }
+
+  await tursoAuthStore.revokeAllUserSessions(userId);
+  localStore.revokeAllUserSessions(userId);
 }
 
 // ============================================================================

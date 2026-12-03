@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import { aiTutorService, type ChatMessage } from '../../services/aiTutor';
+import { aiTutorService, type AiStatusInfo, type ChatMessage } from '../../services/aiTutor';
 import { type LearningMode } from '../../services/visualisationCoordinator';
 import { chatHistoryService, type SavedConversationSummary } from '../../services/chatHistoryService';
 import { authService, type AuthState } from '../../services/authService';
@@ -215,7 +215,11 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const isApiConfigured = aiTutorService.isConfigured();
+  const [aiStatus, setAiStatus] = useState<AiStatusInfo>(() => aiTutorService.getStatusInfo());
+
+  useEffect(() => {
+    return aiTutorService.subscribeStatus((next) => setAiStatus(next));
+  }, []);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -537,11 +541,10 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
           handleSelectConversation(item.conversationId);
           if (window.innerWidth < 1024) setSidebarOpen(false);
         }}
-        className={`group relative p-2.5 rounded-xl text-left cursor-pointer transition-all border flex flex-col gap-1 ${
-          isActive
+        className={`group relative p-2.5 rounded-xl text-left cursor-pointer transition-all border flex flex-col gap-1 ${isActive
             ? 'bg-cyan-950/70 border-cyan-500/70 text-white shadow-lg shadow-cyan-950/40 ring-1 ring-cyan-500/30'
             : 'bg-slate-900/40 hover:bg-slate-900/90 border-slate-800/60 text-slate-300 hover:text-white hover:border-slate-700/80'
-        }`}
+          }`}
       >
         <div className="flex items-center justify-between gap-1.5">
           <span className="text-xs font-semibold truncate flex-1 leading-snug">
@@ -608,9 +611,8 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
       {/* 1. PERSISTENT & COLLAPSIBLE HISTORY SIDEBAR (Turso 6-Shard Cluster)         */}
       {/* ========================================================================= */}
       <aside
-        className={`${
-          sidebarOpen ? 'w-72 sm:w-80 translate-x-0' : 'w-0 -translate-x-full lg:w-0'
-        } fixed lg:relative inset-y-0 left-0 transition-all duration-300 ease-in-out shrink-0 bg-[#070B14] border-r border-white/[0.08] flex flex-col z-40 lg:z-20 overflow-hidden shadow-2xl lg:shadow-none`}
+        className={`${sidebarOpen ? 'w-72 sm:w-80 translate-x-0' : 'w-0 -translate-x-full lg:w-0'
+          } fixed lg:relative inset-y-0 left-0 transition-all duration-300 ease-in-out shrink-0 bg-[#070B14] border-r border-white/[0.08] flex flex-col z-40 lg:z-20 overflow-hidden shadow-2xl lg:shadow-none`}
       >
         {/* Sidebar Header */}
         <div className="p-3.5 border-b border-white/[0.08] flex items-center justify-between gap-2 shrink-0 bg-[#070B14]">
@@ -870,11 +872,10 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
               <button
                 type="button"
                 onClick={() => setLearningMode('basic')}
-                className={`px-2 py-1 rounded-md font-semibold transition ${
-                  learningMode === 'basic'
+                className={`px-2 py-1 rounded-md font-semibold transition ${learningMode === 'basic'
                     ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                     : 'text-slate-400 hover:text-slate-200'
-                }`}
+                  }`}
                 title="Basic Learning: Concept-building and intuitive analogies"
               >
                 Basic
@@ -882,11 +883,10 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
               <button
                 type="button"
                 onClick={() => setLearningMode('exam')}
-                className={`px-2 py-1 rounded-md font-semibold transition ${
-                  learningMode === 'exam'
+                className={`px-2 py-1 rounded-md font-semibold transition ${learningMode === 'exam'
                     ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                     : 'text-slate-400 hover:text-slate-200'
-                }`}
+                  }`}
                 title="Exam Preparation: NEET syllabus, high-yield distinctions & MCQs"
               >
                 Exam Prep
@@ -894,11 +894,10 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
               <button
                 type="button"
                 onClick={() => setLearningMode('deep')}
-                className={`px-2 py-1 rounded-md font-semibold transition ${
-                  learningMode === 'deep'
+                className={`px-2 py-1 rounded-md font-semibold transition ${learningMode === 'deep'
                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
                     : 'text-slate-400 hover:text-slate-200'
-                }`}
+                  }`}
                 title="Deep Learning: Multi-scale physiological and molecular analysis"
               >
                 Deep
@@ -919,14 +918,16 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
 
             {/* API Status Badge */}
             <div
-              className={`text-[11px] px-2.5 py-1 rounded-full font-semibold flex items-center gap-1 border ${
-                isApiConfigured
+              title={aiStatus.detail || `${aiStatus.label} (${aiStatus.model})`}
+              className={`text-[11px] px-2.5 py-1 rounded-full font-semibold flex items-center gap-1 border ${aiStatus.status === 'active'
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                  : 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-              }`}
+                  : aiStatus.status === 'checking'
+                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                }`}
             >
               <span className="w-2 h-2 rounded-full bg-current animate-pulse" />
-              <span>{isApiConfigured ? 'Gemini AI Engine' : 'AI Offline'}</span>
+              <span>{aiStatus.label}</span>
             </div>
 
             {/* Quick Link to 3D Learning Workspace */}
@@ -1024,26 +1025,23 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
               return (
                 <div
                   key={msg.id}
-                  className={`flex gap-3 max-w-3xl ${
-                    isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'
-                  }`}
+                  className={`flex gap-3 max-w-3xl ${isUser ? 'ml-auto flex-row-reverse' : 'mr-auto'
+                    }`}
                 >
                   <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white font-bold text-xs shadow-sm ${
-                      isUser
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 text-white font-bold text-xs shadow-sm ${isUser
                         ? 'bg-[#152337] border border-white/[0.12]'
                         : 'bg-[#101B2B] border border-white/[0.10]'
-                    }`}
+                      }`}
                   >
                     {isUser ? <User className="w-4 h-4 text-slate-200" /> : <Sparkles className="w-4 h-4 text-[#20D5C2]" />}
                   </div>
 
                   <div
-                    className={`group relative rounded-2xl p-4 sm:p-5 text-xs sm:text-sm leading-relaxed ${
-                      isUser
+                    className={`group relative rounded-2xl p-4 sm:p-5 text-xs sm:text-sm leading-relaxed ${isUser
                         ? 'bg-[#152337] text-white shadow-sm border border-white/[0.12]'
                         : 'surface-solid-elevated text-slate-100 border border-white/[0.08] shadow-sm'
-                    }`}
+                      }`}
                   >
                     {!isUser && msg.contextTag && (
                       <div className="flex items-center justify-between text-[11px] text-cyan-400 border-b border-slate-800/80 pb-2 mb-3 font-mono">
@@ -1084,20 +1082,18 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
                           <div className="flex items-center gap-1 mr-1">
                             <button
                               onClick={() => handleFeedback(msg.id, 'positive')}
-                              className={`p-1 rounded hover:text-emerald-400 transition ${
-                                feedbackSubmitted[msg.id] === 'positive'
+                              className={`p-1 rounded hover:text-emerald-400 transition ${feedbackSubmitted[msg.id] === 'positive'
                                   ? 'text-emerald-400'
                                   : 'text-slate-400'
-                              }`}
+                                }`}
                               title="Helpful explanation"
                             >
                               <ThumbsUp className="w-3 h-3" />
                             </button>
                             <button
                               onClick={() => handleFeedback(msg.id, 'negative')}
-                              className={`p-1 rounded hover:text-red-400 transition ${
-                                feedbackSubmitted[msg.id] === 'negative' ? 'text-red-400' : 'text-slate-400'
-                              }`}
+                              className={`p-1 rounded hover:text-red-400 transition ${feedbackSubmitted[msg.id] === 'negative' ? 'text-red-400' : 'text-slate-400'
+                                }`}
                               title="Needs improvement"
                             >
                               <ThumbsDown className="w-3 h-3" />

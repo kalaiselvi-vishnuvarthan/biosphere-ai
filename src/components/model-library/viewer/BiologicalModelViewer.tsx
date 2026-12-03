@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import {
   ArrowLeft,
   Maximize2,
@@ -11,7 +11,9 @@ import {
   ShieldCheck,
   Search,
   Box,
-  Tag
+  Tag,
+  AlertTriangle,
+  RefreshCw,
 } from 'lucide-react';
 import { Heart3DCanvas, type HeartViewMode } from './Heart3DCanvas';
 import { Neuron3DCanvas, type NeuronViewMode } from './Neuron3DCanvas';
@@ -37,6 +39,72 @@ import type { BiologicalModelEntry, BiologicalStructure, BiologicalHierarchyLeve
 interface BiologicalModelViewerProps {
   model: BiologicalModelEntry;
   onBackToLibrary: () => void;
+}
+
+interface ViewportBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class ModelViewportBoundary extends React.Component<
+  { children: React.ReactNode; modelName: string; onRetry: () => void; onBackToLibrary: () => void },
+  ViewportBoundaryState
+> {
+  constructor(props: { children: React.ReactNode; modelName: string; onRetry: () => void; onBackToLibrary: () => void }) {
+    super(props);
+    this.state = { hasError: false, message: '' };
+  }
+
+  static getDerivedStateFromError(error: any): ViewportBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'Unable to initialize the interactive 3D WebGL scene.',
+    };
+  }
+
+  componentDidCatch(error: any) {
+    console.error('[BiologicalModelViewer] 3D viewport boundary caught error:', error);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-[#070B14] border border-white/[0.06]">
+          <div className="max-w-md space-y-4 p-6 rounded-2xl bg-[#0A1220] border border-rose-500/30 shadow-2xl">
+            <div className="w-11 h-11 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 flex items-center justify-center mx-auto">
+              <AlertTriangle className="w-5 h-5" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-sm font-bold text-white">Could not load {this.props.modelName} 3D view</h3>
+              <p className="text-xs text-[#A5B4C7] leading-relaxed break-words">{this.state.message}</p>
+            </div>
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  this.setState({ hasError: false, message: '' });
+                  this.props.onRetry();
+                }}
+                className="px-3.5 py-2 rounded-lg bg-[#20D5C2] hover:bg-[#1bbba9] text-[#070B14] text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry 3D Model</span>
+              </button>
+              <button
+                type="button"
+                onClick={this.props.onBackToLibrary}
+                className="px-3.5 py-2 rounded-lg bg-[#101B2B] hover:bg-[#152337] text-slate-200 border border-white/[0.1] text-xs font-medium flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Back to Library</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
@@ -66,6 +134,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
   const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
+  const [viewerRetryKey, setViewerRetryKey] = useState<number>(0);
 
   // Dynamic Global 3D Model Labels
   const [modelLabels, setModelLabels] = useState<Biological3DLabel[]>(() => loadModelLabels(model));
@@ -102,11 +171,11 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
   // Toggle fullscreen
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(() => {});
+      document.documentElement.requestFullscreen().catch(() => { });
       setIsFullscreen(true);
     } else {
       if (document.exitFullscreen) {
-        document.exitFullscreen().catch(() => {});
+        document.exitFullscreen().catch(() => { });
         setIsFullscreen(false);
       }
     }
@@ -180,11 +249,10 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                 setHierarchyLevel('organ');
                 setSelectedStructure(null);
               }}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                hierarchyLevel === 'organ'
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${hierarchyLevel === 'organ'
                   ? 'bg-rose-600 text-white shadow-md shadow-rose-950'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+                }`}
             >
               Organ · {model.hierarchy?.organ?.name || model.name}
             </button>
@@ -196,11 +264,10 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                 setHierarchyLevel('tissue');
                 setSelectedStructure(null);
               }}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                hierarchyLevel === 'tissue'
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${hierarchyLevel === 'tissue'
                   ? 'bg-rose-600 text-white shadow-md shadow-rose-950'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+                }`}
             >
               Tissue · {model.hierarchy?.tissue?.name || 'Tissue Layer'}
             </button>
@@ -212,11 +279,10 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                 setHierarchyLevel('cell');
                 setSelectedStructure(null);
               }}
-              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${
-                hierarchyLevel === 'cell'
+              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-all ${hierarchyLevel === 'cell'
                   ? 'bg-rose-600 text-white shadow-md shadow-rose-950'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800'
-              }`}
+                }`}
             >
               Cell · {model.hierarchy?.cell?.name || 'Cellular Unit'}
             </button>
@@ -230,27 +296,24 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
             <div className="hidden sm:flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 text-xs">
               <button
                 onClick={() => setHeartViewMode('segmented')}
-                className={`px-2 py-1 rounded font-medium transition-colors ${
-                  heartViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2 py-1 rounded font-medium transition-colors ${heartViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Segmented 11-Part Anatomical Heart (Explodable)"
               >
                 Segmented
               </button>
               <button
                 onClick={() => setHeartViewMode('sectioned')}
-                className={`px-2 py-1 rounded font-medium transition-colors ${
-                  heartViewMode === 'sectioned' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2 py-1 rounded font-medium transition-colors ${heartViewMode === 'sectioned' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Internal Sectioned View (Valves & Septum)"
               >
                 Cross-Section
               </button>
               <button
                 onClick={() => setHeartViewMode('surface')}
-                className={`px-2 py-1 rounded font-medium transition-colors ${
-                  heartViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2 py-1 rounded font-medium transition-colors ${heartViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="NIH 3D Surface Model (3DPX-022787)"
               >
                 NIH Surface
@@ -263,18 +326,16 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
             <div className="hidden sm:flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 text-xs">
               <button
                 onClick={() => setNeuronViewMode('segmented')}
-                className={`px-2 py-1 rounded font-medium transition-colors ${
-                  neuronViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2 py-1 rounded font-medium transition-colors ${neuronViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Segmented Multipolar Neuron Anatomy"
               >
                 Segmented
               </button>
               <button
                 onClick={() => setNeuronViewMode('surface')}
-                className={`px-2 py-1 rounded font-medium transition-colors ${
-                  neuronViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2 py-1 rounded font-medium transition-colors ${neuronViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="NIH 3D Surface Geometry (3DPX-020580)"
               >
                 NIH 3D Scan
@@ -287,18 +348,16 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
             <div className="hidden sm:flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 text-xs">
               <button
                 onClick={() => setBrainViewMode('segmented')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  brainViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${brainViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Segmented 13-Part Anatomical Lobes & Core (Allen Brain Atlas)"
               >
                 Allen Atlas (Segmented)
               </button>
               <button
                 onClick={() => setBrainViewMode('surface')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  brainViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${brainViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="NIH 3D Continuous Cortex Surface Scan (3DPX-021160)"
               >
                 NIH 3D Scan (Surface)
@@ -311,27 +370,24 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
             <div className="hidden sm:flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 text-xs">
               <button
                 onClick={() => setLungsViewMode('segmented')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  lungsViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${lungsViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Lobar Anatomy & Bronchial Tree"
               >
                 Lobar Anatomy
               </button>
               <button
                 onClick={() => setLungsViewMode('airway')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  lungsViewMode === 'airway' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${lungsViewMode === 'airway' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Bronchial Tree & Vasculature"
               >
                 Airway Tree
               </button>
               <button
                 onClick={() => setLungsViewMode('alveolar')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  lungsViewMode === 'alveolar' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${lungsViewMode === 'alveolar' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Alveolar Gas Exchange Unit"
               >
                 Alveolar Unit
@@ -344,27 +400,24 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
             <div className="hidden sm:flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 text-xs">
               <button
                 onClick={() => setLiverViewMode('segmented')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  liverViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${liverViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Gross Lobes & Biliary System"
               >
                 Gross Lobes
               </button>
               <button
                 onClick={() => setLiverViewMode('vascular')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  liverViewMode === 'vascular' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${liverViewMode === 'vascular' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Porta Hepatis & Draining IVC"
               >
                 Porta Hepatis
               </button>
               <button
                 onClick={() => setLiverViewMode('lobule')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  liverViewMode === 'lobule' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${liverViewMode === 'lobule' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Classic Hexagonal Lobule & Triads"
               >
                 Hepatic Lobule
@@ -377,27 +430,24 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
             <div className="hidden sm:flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 text-xs">
               <button
                 onClick={() => setKidneyViewMode('coronal_section')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  kidneyViewMode === 'coronal_section' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${kidneyViewMode === 'coronal_section' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Coronal Cross-Section: Pyramids, Calyces & Pelvis"
               >
                 Coronal Section
               </button>
               <button
                 onClick={() => setKidneyViewMode('external')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  kidneyViewMode === 'external' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${kidneyViewMode === 'external' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="External Reniform: Capsule & Hilum"
               >
                 External Capsule
               </button>
               <button
                 onClick={() => setKidneyViewMode('nephron')}
-                className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                  kidneyViewMode === 'nephron' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`}
+                className={`px-2.5 py-1 rounded font-medium transition-colors ${kidneyViewMode === 'nephron' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                  }`}
                 title="Microscopic Functional Nephron Unit"
               >
                 Nephron Unit
@@ -468,13 +518,12 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                   <div
                     key={struct.id}
                     onClick={() => setSelectedStructure(isSelected ? null : struct)}
-                    className={`group flex items-center justify-between p-2 rounded-lg text-xs cursor-pointer transition-all border ${
-                      isSelected
+                    className={`group flex items-center justify-between p-2 rounded-lg text-xs cursor-pointer transition-all border ${isSelected
                         ? 'bg-cyan-950/70 border-cyan-500/60 text-cyan-200 shadow-sm shadow-cyan-950'
                         : isIsolated
-                        ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
-                        : 'bg-slate-900/40 hover:bg-slate-800/60 border-slate-800/40 text-slate-300'
-                    }`}
+                          ? 'bg-amber-950/60 border-amber-500/50 text-amber-200'
+                          : 'bg-slate-900/40 hover:bg-slate-800/60 border-slate-800/40 text-slate-300'
+                      }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span
@@ -490,9 +539,8 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         onClick={(e) => toggleStructureVisibility(struct.id, e)}
-                        className={`p-1 rounded hover:bg-slate-800 transition-colors ${
-                          isHidden ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
-                        }`}
+                        className={`p-1 rounded hover:bg-slate-800 transition-colors ${isHidden ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
+                          }`}
                         title={isHidden ? 'Show Structure' : 'Hide Structure'}
                       >
                         {isHidden ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
@@ -534,7 +582,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
         {/* ---------------------------------------------------------------------
             CENTER: INTERACTIVE 3D CANVAS & FLOATING CONTROL BARS
            --------------------------------------------------------------------- */}
-        <div className="relative flex-1 flex flex-col">
+        <div className="relative flex-1 flex flex-col min-w-0 min-h-0">
           {/* Collapse/Expand Left Panel Toggle */}
           {!leftPanelOpen && (
             <button
@@ -547,201 +595,217 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
           )}
 
           {/* 3D Scene */}
-          <div className="relative flex-1 w-full h-full">
-            {model.id === 'BIO-001' && (
-              <Heart3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                viewMode={heartViewMode}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+          <div className="relative flex-1 w-full h-full min-h-0">
+            <ModelViewportBoundary
+              key={`${model.id}-${viewerRetryKey}`}
+              modelName={model.name}
+              onRetry={() => setViewerRetryKey((k) => k + 1)}
+              onBackToLibrary={onBackToLibrary}
+            >
+              <Suspense
+                fallback={
+                  <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[#070B14] text-[#A5B4C7] text-xs font-mono">
+                    <RefreshCw className="w-5 h-5 text-[#20D5C2] animate-spin" />
+                    <span>Loading {model.name} 3D model...</span>
+                  </div>
+                }
+              >
+                {model.id === 'BIO-001' && (
+                  <Heart3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    viewMode={heartViewMode}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-002' && (
-              <Neuron3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                viewMode={neuronViewMode}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-002' && (
+                  <Neuron3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    viewMode={neuronViewMode}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-003' && (
-              <Rbc3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-003' && (
+                  <Rbc3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-004' && (
-              <Wbc3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-004' && (
+                  <Wbc3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-005' && (
-              <Brain3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                viewMode={brainViewMode}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-005' && (
+                  <Brain3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    viewMode={brainViewMode}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-006' && (
-              <Sperm3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-006' && (
+                  <Sperm3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-007' && (
-              <Ovum3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-007' && (
+                  <Ovum3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-008' && (
-              <Lungs3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                viewMode={lungsViewMode}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-008' && (
+                  <Lungs3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    viewMode={lungsViewMode}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-009' && (
-              <Liver3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                viewMode={liverViewMode}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-009' && (
+                  <Liver3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    viewMode={liverViewMode}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {model.id === 'BIO-010' && (
-              <Kidney3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                viewMode={kidneyViewMode}
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {model.id === 'BIO-010' && (
+                  <Kidney3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    viewMode={kidneyViewMode}
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
 
-            {/* Fallback for other models awaiting custom canvas */}
-            {!['BIO-001', 'BIO-002', 'BIO-003', 'BIO-004', 'BIO-005', 'BIO-006', 'BIO-007', 'BIO-008', 'BIO-009', 'BIO-010'].includes(model.id) && (
-              <Heart3DCanvas
-                hierarchyLevel={hierarchyLevel}
-                viewMode="segmented"
-                selectedStructureId={selectedStructure?.id || null}
-                onSelectStructure={(struct) => setSelectedStructure(struct)}
-                systemOpacity={systemOpacity}
-                explodedAmount={explodedAmount}
-                isolatedStructureId={isolatedStructureId}
-                showLabels={showLabels}
-                hiddenStructureIds={hiddenStructureIds}
-                labels={modelLabels}
-                activeLabelId={activeLabelId}
-                onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
-                rightPanelOpen={rightPanelOpen}
-              />
-            )}
+                {/* Fallback for other models awaiting custom canvas */}
+                {!['BIO-001', 'BIO-002', 'BIO-003', 'BIO-004', 'BIO-005', 'BIO-006', 'BIO-007', 'BIO-008', 'BIO-009', 'BIO-010'].includes(model.id) && (
+                  <Heart3DCanvas
+                    hierarchyLevel={hierarchyLevel}
+                    viewMode="segmented"
+                    selectedStructureId={selectedStructure?.id || null}
+                    onSelectStructure={(struct) => setSelectedStructure(struct)}
+                    systemOpacity={systemOpacity}
+                    explodedAmount={explodedAmount}
+                    isolatedStructureId={isolatedStructureId}
+                    showLabels={showLabels}
+                    hiddenStructureIds={hiddenStructureIds}
+                    labels={modelLabels}
+                    activeLabelId={activeLabelId}
+                    onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    rightPanelOpen={rightPanelOpen}
+                  />
+                )}
+              </Suspense>
+            </ModelViewportBoundary>
 
             {/* -----------------------------------------------------------------
                 GLOBAL COMPACT VIEWER CONTROLS DOCK (BOTTOM-RIGHT)
@@ -787,18 +851,16 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
               <div className="flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800">
                 <button
                   onClick={() => setRightPanelTab('info')}
-                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                    rightPanelTab === 'info' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${rightPanelTab === 'info' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                    }`}
                 >
                   <Info className="w-3.5 h-3.5" />
                   <span>Structure</span>
                 </button>
                 <button
                   onClick={() => setRightPanelTab('labels')}
-                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                    rightPanelTab === 'labels' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${rightPanelTab === 'labels' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                    }`}
                   data-testid="tab-labels-btn"
                 >
                   <Tag className="w-3.5 h-3.5" />
@@ -806,18 +868,16 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                 </button>
                 <button
                   onClick={() => setRightPanelTab('ai')}
-                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                    rightPanelTab === 'ai' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${rightPanelTab === 'ai' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                    }`}
                 >
                   <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
                   <span>AI Tutor</span>
                 </button>
                 <button
                   onClick={() => setRightPanelTab('attribution')}
-                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${
-                    rightPanelTab === 'attribution' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
-                  }`}
+                  className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1.5 transition-colors ${rightPanelTab === 'attribution' ? 'bg-cyan-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'
+                    }`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
                   <span>Source</span>
@@ -860,13 +920,12 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                       <div className="flex flex-wrap gap-1.5">
                         {selectedStructure.oxygenation && (
                           <span
-                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                              selectedStructure.oxygenation === 'oxygenated'
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold ${selectedStructure.oxygenation === 'oxygenated'
                                 ? 'bg-red-950 text-red-300 border border-red-800'
                                 : selectedStructure.oxygenation === 'deoxygenated'
-                                ? 'bg-blue-950 text-blue-300 border border-blue-800'
-                                : 'bg-purple-950 text-purple-300 border border-purple-800'
-                            }`}
+                                  ? 'bg-blue-950 text-blue-300 border border-blue-800'
+                                  : 'bg-purple-950 text-purple-300 border border-purple-800'
+                              }`}
                           >
                             {selectedStructure.oxygenation.toUpperCase()} BLOOD
                           </span>

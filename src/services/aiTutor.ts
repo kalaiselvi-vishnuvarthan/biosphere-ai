@@ -44,38 +44,120 @@ export interface AiTutorQueryOptions {
   history?: Array<{ sender: 'user' | 'tutor'; text: string }>;
 }
 
+export type AiConnectionStatus =
+  | 'checking'
+  | 'active'
+  | 'key_missing'
+  | 'billing_or_permission_error'
+  | 'invalid_key'
+  | 'quota_exceeded'
+  | 'offline';
+
+export interface AiStatusInfo {
+  status: AiConnectionStatus;
+  configured: boolean;
+  label: string;
+  model: string;
+  detail?: string;
+}
+
+type AiStatusListener = (info: AiStatusInfo) => void;
+
 class AiTutorService {
-  private serverConfigured: boolean = true;
+  private serverConfigured: boolean = false;
   private activeModel: string = 'gemini-2.5-flash';
+  private statusInfo: AiStatusInfo = {
+    status: 'checking',
+    configured: false,
+    label: 'Checking AI...',
+    model: 'gemini-2.5-flash',
+  };
+  private statusListeners: Set<AiStatusListener> = new Set();
 
   constructor() {
     // Check backend Gemini status on initialization
-    this.checkStatus().catch(() => {});
+    void this.checkStatus();
+  }
+
+  private setStatusInfo(next: AiStatusInfo) {
+    this.statusInfo = next;
+    this.serverConfigured = next.configured;
+    this.statusListeners.forEach((fn) => fn(next));
   }
 
   isConfigured(): boolean {
-    return this.serverConfigured;
+    return this.statusInfo.status === 'active';
+  }
+
+  getStatusInfo(): AiStatusInfo {
+    return this.statusInfo;
+  }
+
+  subscribeStatus(listener: AiStatusListener): () => void {
+    this.statusListeners.add(listener);
+    listener(this.statusInfo);
+    return () => this.statusListeners.delete(listener);
   }
 
   getActiveModel(): string {
     return this.activeModel;
   }
 
-  async checkStatus(): Promise<{ configured: boolean; model?: string }> {
+  async checkStatus(): Promise<{ configured: boolean; model?: string; status?: AiConnectionStatus }> {
     try {
       const res = await fetch(apiUrl('/api/chat/status'));
       if (res.ok) {
         const data = await parseJsonResponse<any>(res, '/api/chat/status');
         if (data.aiEngine) {
-          this.serverConfigured = Boolean(data.aiEngine.configured);
+          const configured = Boolean(data.aiEngine.configured);
           this.activeModel = data.aiEngine.primaryModel || this.activeModel;
-          return { configured: this.serverConfigured, model: this.activeModel };
+
+          // Keep a more specific runtime failure state (e.g. 403/401/429) if already observed
+          if (
+            configured &&
+            (this.statusInfo.status === 'billing_or_permission_error' ||
+              this.statusInfo.status === 'invalid_key' ||
+              this.statusInfo.status === 'quota_exceeded')
+          ) {
+            return { configured: false, model: this.activeModel, status: this.statusInfo.status };
+          }
+
+          this.setStatusInfo(
+            configured
+              ? {
+                status: 'active',
+                configured: true,
+                label: 'Gemini AI Active',
+                model: this.activeModel,
+              }
+              : {
+                status: 'key_missing',
+                configured: false,
+                label: 'AI Key Missing',
+                model: this.activeModel,
+                detail: 'GEMINI_API_KEY is not configured cleanly on the backend.',
+              }
+          );
+          return { configured, model: this.activeModel, status: this.statusInfo.status };
         }
       }
+      this.setStatusInfo({
+        status: 'offline',
+        configured: false,
+        label: 'AI Offline',
+        model: this.activeModel,
+        detail: `Status endpoint returned HTTP ${res.status}`,
+      });
     } catch {
-      // Backend may be offline or initializing
+      this.setStatusInfo({
+        status: 'offline',
+        configured: false,
+        label: 'AI Offline',
+        model: this.activeModel,
+        detail: 'Unable to reach /api/chat/status.',
+      });
     }
-    return { configured: this.serverConfigured, model: this.activeModel };
+    return { configured: this.serverConfigured, model: this.activeModel, status: this.statusInfo.status };
   }
 
   getDisciplinePersona(disciplineId?: string): DisciplinePersona {
@@ -148,8 +230,13 @@ Always provide rigorous scientific explanations, molecular mechanisms, physiolog
       });
 
       if (apiResp.ok && data?.success && data?.text) {
-        this.serverConfigured = true;
         if (data.modelUsed) this.activeModel = data.modelUsed;
+        this.setStatusInfo({
+          status: 'active',
+          configured: true,
+          label: 'Gemini AI Active',
+          model: this.activeModel,
+        });
 
         return {
           id: data.id || `msg-${Date.now()}`,
@@ -173,8 +260,42 @@ Always provide rigorous scientific explanations, molecular mechanisms, physiolog
         };
       }
 
-      // Surface honest backend configuration or API error
+      // Surface honest backend configuration or API error and sync status banner
       const errorMsg = data?.error || `Gemini AI service returned status ${apiResp.status}`;
+      const errorCode = data?.errorCode || '';
+      if (errorCode === 'GEMINI_BILLING_OR_PERMISSION_DENIED' || apiResp.status === 403) {
+        this.setStatusInfo({
+          status: 'billing_or_permission_error',
+          configured: false,
+          label: 'AI Billing / 403',
+          model: this.activeModel,
+          detail: errorMsg,
+        });
+      } else if (errorCode === 'INVALID_API_KEY' || apiResp.status === 401) {
+        this.setStatusInfo({
+          status: 'invalid_key',
+          configured: false,
+          label: 'AI Key Invalid',
+          model: this.activeModel,
+          detail: errorMsg,
+        });
+      } else if (errorCode === 'CONFIG_MISSING_API_KEY') {
+        this.setStatusInfo({
+          status: 'key_missing',
+          configured: false,
+          label: 'AI Key Missing',
+          model: this.activeModel,
+          detail: errorMsg,
+        });
+      } else if (errorCode === 'GEMINI_QUOTA_EXCEEDED' || apiResp.status === 429) {
+        this.setStatusInfo({
+          status: 'quota_exceeded',
+          configured: false,
+          label: 'AI Quota Limit',
+          model: this.activeModel,
+          detail: errorMsg,
+        });
+      }
       throw new Error(errorMsg);
     } catch (apiErr: any) {
       console.error('[AiTutorService] Backend Gemini API call failed:', apiErr);

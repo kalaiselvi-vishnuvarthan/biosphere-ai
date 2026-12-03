@@ -54,6 +54,27 @@ class AuthService {
 
   private listeners: Set<AuthListener> = new Set();
 
+  private saveOtpToken(type: 'register' | 'password_reset', email: string, token?: string) {
+    if (!token) return;
+    try {
+      sessionStorage.setItem(`biosphere_otp_token:${type}:${email.trim().toLowerCase()}`, token);
+    } catch {}
+  }
+
+  private getOtpToken(type: 'register' | 'password_reset', email: string): string | undefined {
+    try {
+      return sessionStorage.getItem(`biosphere_otp_token:${type}:${email.trim().toLowerCase()}`) || undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private clearOtpToken(type: 'register' | 'password_reset', email: string) {
+    try {
+      sessionStorage.removeItem(`biosphere_otp_token:${type}:${email.trim().toLowerCase()}`);
+    } catch {}
+  }
+
   constructor() {
     this.restoreSession();
   }
@@ -155,6 +176,7 @@ class AuthService {
       if (!res.ok) {
         return { success: false, error: data.error || 'Registration failed.' };
       }
+      this.saveOtpToken('register', payload.email, data.otpToken);
       return { success: true, message: data.message, devNote: data.devNote, devOtp: data.devOtp };
     } catch (err: any) {
       return { success: false, error: err.message || 'Network error submitting registration.' };
@@ -169,9 +191,13 @@ class AuthService {
     codeArg?: string
   ): Promise<{ success: boolean; user?: AuthUser; message?: string; error?: string }> {
     try {
-      const body = typeof payloadOrEmail === 'string'
+      const baseBody = typeof payloadOrEmail === 'string'
         ? { email: payloadOrEmail, code: codeArg || '' }
         : payloadOrEmail;
+      const body = {
+        ...baseBody,
+        otpToken: this.getOtpToken('register', baseBody.email),
+      };
 
       const { response: res, data } = await fetchApiJson<any>('/api/auth/register/verify-code', {
         method: 'POST',
@@ -182,6 +208,7 @@ class AuthService {
       if (!res.ok) {
         return { success: false, error: data.error || 'Verification failed.' };
       }
+      this.clearOtpToken('register', baseBody.email);
 
       if (data.user) {
         if (data.sessionToken) {
@@ -211,11 +238,12 @@ class AuthService {
       const { response: res, data } = await fetchApiJson<any>('/api/auth/register/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify({ email, code, otpToken: this.getOtpToken('register', email) }),
       });
       if (!res.ok) {
         return { success: false, error: data.error || 'Failed to verify OTP.' };
       }
+      this.saveOtpToken('register', email, data.otpToken);
       return { success: true, message: data.message };
     } catch (err: any) {
       return { success: false, error: err.message || 'Network error verifying OTP.' };
@@ -230,11 +258,12 @@ class AuthService {
       const { response: res, data } = await fetchApiJson<any>('/api/auth/resend-code', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, type }),
+        body: JSON.stringify({ email, type, otpToken: this.getOtpToken(type, email) }),
       });
       if (!res.ok) {
         return { success: false, error: data.error || 'Failed to resend code.' };
       }
+      this.saveOtpToken(type, email, data.otpToken);
       return { success: true, message: data.message, devOtp: data.devOtp };
     } catch (err: any) {
       return { success: false, error: err.message || 'Network error resending code.' };
@@ -344,6 +373,7 @@ class AuthService {
       if (!res.ok) {
         return { success: false, message: '', error: data.error || 'Failed to request reset.' };
       }
+      this.saveOtpToken('password_reset', email, data.otpToken);
       return { success: true, message: data.message, devOtp: data.devOtp };
     } catch (err: any) {
       return { success: false, message: '', error: err.message || 'Network error.' };
@@ -358,11 +388,12 @@ class AuthService {
       const { response: res, data } = await fetchApiJson<any>('/api/auth/forgot-password/verify-otp', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify({ email, code, otpToken: this.getOtpToken('password_reset', email) }),
       });
       if (!res.ok) {
         return { success: false, error: data.error || 'Failed to verify reset OTP.' };
       }
+      this.saveOtpToken('password_reset', email, data.otpToken);
       return { success: true, message: data.message };
     } catch (err: any) {
       return { success: false, error: err.message || 'Network error verifying reset OTP.' };
@@ -382,11 +413,15 @@ class AuthService {
       const { response: res, data } = await fetchApiJson<any>('/api/auth/forgot-password/verify-and-reset', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          otpToken: this.getOtpToken('password_reset', payload.email),
+        }),
       });
       if (!res.ok) {
         return { success: false, error: data.error || 'Password reset failed.' };
       }
+      this.clearOtpToken('password_reset', payload.email);
       return { success: true, message: data.message };
     } catch (err: any) {
       return { success: false, error: err.message || 'Network error.' };

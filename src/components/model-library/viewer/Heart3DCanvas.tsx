@@ -1,4 +1,4 @@
-import React, { useRef, useMemo, useState, useEffect } from 'react';
+import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Center } from '@react-three/drei';
 import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
@@ -136,8 +136,8 @@ function SegmentedHeartModel({
         const emissiveColor = isSelected
           ? '#38bdf8'
           : isHovered
-          ? '#facc15'
-          : '#000000';
+            ? '#facc15'
+            : '#000000';
         const emissiveIntensity = isSelected ? 0.65 : isHovered ? 0.4 : 0;
         const isTransparent = currentOpacity < 0.98;
 
@@ -523,47 +523,58 @@ export const Heart3DCanvas: React.FC<Heart3DCanvasProps> = ({
       )}
 
       <Canvas
+        style={{ width: '100%', height: '100%', display: 'block' }}
         camera={{ position: [0, 0, 4.6], fov: 45 }}
         gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
         onPointerMissed={() => onSelectStructure(null)}
       >
+        <color attach="background" args={['#090306']} />
         <ambientLight intensity={0.85} />
         <directionalLight position={[6, 8, 7]} intensity={1.3} castShadow />
         <directionalLight position={[-6, -4, -5]} intensity={0.6} color="#38bdf8" />
         <pointLight position={[0, 4, 3]} intensity={0.6} color="#ffffff" />
 
-        <Center top={false}>
-          {hierarchyLevel === 'organ' && viewMode === 'segmented' && (
-            <SegmentedHeartModel
-              selectedStructureId={selectedStructureId}
-              onSelectStructure={onSelectStructure}
-              systemOpacity={systemOpacity}
-              explodedAmount={explodedAmount}
-              isolatedStructureId={isolatedStructureId}
-              showLabels={showLabels}
-              hiddenStructureIds={hiddenStructureIds}
-              labels={labels}
-              activeLabelId={activeLabelId}
-              onSelectLabel={onSelectLabel}
-            />
-          )}
+        <Suspense
+          fallback={
+            <mesh position={[0, 0, 0]}>
+              <sphereGeometry args={[0.35, 16, 16]} />
+              <meshBasicMaterial color="#fb7185" wireframe />
+            </mesh>
+          }
+        >
+          <Center top={false}>
+            {hierarchyLevel === 'organ' && viewMode === 'segmented' && (
+              <SegmentedHeartModel
+                selectedStructureId={selectedStructureId}
+                onSelectStructure={onSelectStructure}
+                systemOpacity={systemOpacity}
+                explodedAmount={explodedAmount}
+                isolatedStructureId={isolatedStructureId}
+                showLabels={showLabels}
+                hiddenStructureIds={hiddenStructureIds}
+                labels={labels}
+                activeLabelId={activeLabelId}
+                onSelectLabel={onSelectLabel}
+              />
+            )}
 
-          {hierarchyLevel === 'organ' && viewMode === 'sectioned' && (
-            <SectionedHeartModel systemOpacity={systemOpacity} />
-          )}
+            {hierarchyLevel === 'organ' && viewMode === 'sectioned' && (
+              <SectionedHeartModel systemOpacity={systemOpacity} />
+            )}
 
-          {hierarchyLevel === 'organ' && viewMode === 'surface' && (
-            <SurfaceHeartModel systemOpacity={systemOpacity} />
-          )}
+            {hierarchyLevel === 'organ' && viewMode === 'surface' && (
+              <SurfaceHeartModel systemOpacity={systemOpacity} />
+            )}
 
-          {hierarchyLevel === 'tissue' && (
-            <CardiacTissue3DModel systemOpacity={systemOpacity} />
-          )}
+            {hierarchyLevel === 'tissue' && (
+              <CardiacTissue3DModel systemOpacity={systemOpacity} />
+            )}
 
-          {hierarchyLevel === 'cell' && (
-            <Cardiomyocyte3DModel systemOpacity={systemOpacity} />
-          )}
-        </Center>
+            {hierarchyLevel === 'cell' && (
+              <Cardiomyocyte3DModel systemOpacity={systemOpacity} />
+            )}
+          </Center>
+        </Suspense>
 
         <OrbitControls
           ref={controlsRef}

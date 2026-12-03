@@ -52,7 +52,7 @@ export const BiologicalLibraryHub: React.FC<BiologicalLibraryHubProps> = ({ onOp
             <div className="space-y-3 max-w-2xl">
               <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-md bg-[#101B2B] border border-white/[0.08] text-[#A5B4C7] text-xs font-mono">
                 <span className="w-1.5 h-1.5 rounded-full bg-[#20D5C2]" />
-                <span>Verified Anatomical Assets · 7 Interactive Models Ready</span>
+                <span>Verified Anatomical Assets · {integratedCount} Interactive Models Ready</span>
               </div>
 
               <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-white">
@@ -72,7 +72,7 @@ export const BiologicalLibraryHub: React.FC<BiologicalLibraryHubProps> = ({ onOp
               </div>
               <div className="surface-solid-elevated border border-white/[0.08] rounded-xl p-3 min-w-[110px] text-center">
                 <div className="text-xl font-bold text-[#20D5C2] font-mono">{integratedCount}</div>
-                <div className="text-[10px] font-mono text-[#71839A] uppercase tracking-wider">Ready Now (7)</div>
+                <div className="text-[10px] font-mono text-[#71839A] uppercase tracking-wider">Ready Now</div>
               </div>
               <div className="surface-solid-elevated border border-white/[0.08] rounded-xl p-3 min-w-[110px] text-center">
                 <div className="text-xl font-bold text-amber-400 font-mono">{allModels.length - integratedCount}</div>
@@ -92,17 +92,15 @@ export const BiologicalLibraryHub: React.FC<BiologicalLibraryHubProps> = ({ onOp
               <button
                 key={cat.value}
                 onClick={() => setSelectedCategory(cat.value)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all flex items-center gap-2 border cursor-pointer ${
-                  selectedCategory === cat.value
+                className={`px-3.5 py-1.5 rounded-xl text-xs font-medium whitespace-nowrap transition-all flex items-center gap-2 border cursor-pointer ${selectedCategory === cat.value
                     ? 'bg-[#20D5C2] text-[#070B14] font-semibold border-[#20D5C2]'
                     : 'bg-[#0A1220] hover:bg-[#101B2B] text-[#A5B4C7] hover:text-white border-white/[0.08]'
-                }`}
+                  }`}
               >
                 <span>{cat.label}</span>
                 <span
-                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                    selectedCategory === cat.value ? 'bg-[#070B14]/30 text-[#070B14] font-bold' : 'bg-[#101B2B] text-[#71839A]'
-                  }`}
+                  className={`text-[10px] px-1.5 py-0.2 rounded-full font-mono ${selectedCategory === cat.value ? 'bg-[#070B14]/30 text-[#070B14] font-bold' : 'bg-[#101B2B] text-[#71839A]'
+                    }`}
                 >
                   {cat.count}
                 </span>
@@ -145,11 +143,10 @@ export const BiologicalLibraryHub: React.FC<BiologicalLibraryHubProps> = ({ onOp
                   if (isIntegrated) onOpenModel(m.id);
                 }}
                 data-testid={`model-card-${m.id}`}
-                className={`group relative rounded-2xl flex flex-col justify-between overflow-hidden transition-all duration-150 border ${
-                  isIntegrated
+                className={`group relative rounded-2xl flex flex-col justify-between overflow-hidden transition-all duration-150 border ${isIntegrated
                     ? 'cursor-pointer surface-solid-secondary hover:bg-[#101B2B] border-white/[0.08] hover:border-white/[0.14] shadow-md'
                     : 'bg-[#0A1220]/60 border-white/[0.04] opacity-60'
-                }`}
+                  }`}
               >
                 <div>
                   {/* Card Header & Preview Image */}

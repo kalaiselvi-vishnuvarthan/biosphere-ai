@@ -11,7 +11,7 @@ import {
   Settings,
   LayoutDashboard
 } from 'lucide-react';
-import { aiTutorService } from '../../services/aiTutor';
+import { aiTutorService, type AiStatusInfo } from '../../services/aiTutor';
 import { authService, type AuthUser } from '../../services/authService';
 
 interface HeaderProps {
@@ -55,13 +55,19 @@ export const Header: React.FC<HeaderProps> = ({
     subtitle: 'Understand Biology. Visualise Life.'
   };
 
-  const isAiConnected = aiTutorService.isConfigured();
+  const [aiStatus, setAiStatus] = useState<AiStatusInfo>(() => aiTutorService.getStatusInfo());
 
   useEffect(() => {
-    const unsubscribe = authService.subscribe((state) => {
+    const unsubscribeStatus = aiTutorService.subscribeStatus((next) => {
+      setAiStatus(next);
+    });
+    const unsubscribeAuth = authService.subscribe((state) => {
       setUser(state.user);
     });
-    return unsubscribe;
+    return () => {
+      unsubscribeStatus();
+      unsubscribeAuth();
+    };
   }, []);
 
   useEffect(() => {
@@ -120,15 +126,23 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right Controls: AI Indicator & Auth Profile */}
       <div className="flex items-center gap-3 shrink-0">
-        {/* Gemini AI Status Indicator */}
-        <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0A1220] border border-white/[0.08] text-xs text-[#A5B4C7]">
+        {/* Gemini AI Status Indicator (unified across all routes) */}
+        <div
+          title={aiStatus.detail || `${aiStatus.label} (${aiStatus.model})`}
+          className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0A1220] border border-white/[0.08] text-xs text-[#A5B4C7]"
+        >
           <span
-            className={`w-2 h-2 rounded-full ${
-              isAiConnected ? 'bg-[#20D5C2]' : 'bg-amber-400'
-            }`}
+            className={`w-2 h-2 rounded-full ${aiStatus.status === 'active'
+                ? 'bg-[#20D5C2]'
+                : aiStatus.status === 'checking'
+                  ? 'bg-sky-400 animate-pulse'
+                  : aiStatus.status === 'offline'
+                    ? 'bg-slate-500'
+                    : 'bg-amber-400'
+              }`}
           />
           <span className="font-mono text-[11px]">
-            {isAiConnected ? 'Gemini AI Active' : 'AI Offline'}
+            {aiStatus.label}
           </span>
         </div>
 

@@ -95,41 +95,59 @@ export async function fetchValidatedGlbBuffer(
   }
 }
 
+const resolvedGlbUrlCache = new Map<string, string>();
+
+async function validateHeaderRange(url: string, cacheMode: RequestCache): Promise<void> {
+  const response = await fetch(url, {
+    headers: { Range: 'bytes=0-63' },
+    cache: cacheMode,
+  });
+
+  if (!response.ok && response.status !== 206) {
+    const msg = `Failed to load 3D GLB model at "${url}": HTTP ${response.status}`;
+    console.error(`[GLB Loader] ${msg}`);
+    throw new Error(msg);
+  }
+
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/html')) {
+    const msg = `Failed to load 3D GLB model at "${url}": server returned HTML instead of binary GLB data.`;
+    console.error(`[GLB Loader] ${msg}`);
+    throw new Error(msg);
+  }
+
+  const buffer = await response.arrayBuffer();
+  assertValidGlbBuffer(buffer, url, '3D GLB model');
+}
+
 /**
  * Lightweight cached header validation for `@react-three/drei` `useGLTF` assets.
- * Requests only the leading bytes when supported so valid binaries aren't downloaded twice.
+ * Requests only the leading bytes with conditional revalidation and automatically
+ * cache-busts to a fresh URL if an older immutable cache entry fails validation.
  */
-export function validateGlbUrlCached(url: string): Promise<void> {
-  const existing = glbValidationCache.get(url);
+export function validateGlbUrlCached(url: string): Promise<string> {
+  const existing = glbValidationCache.get(url) as Promise<string> | undefined;
   if (existing) return existing;
 
   const checkPromise = (async () => {
-    const response = await fetch(url, {
-      headers: { Range: 'bytes=0-63' },
-      cache: 'no-store',
-    });
-
-    if (!response.ok && response.status !== 206) {
-      const msg = `Failed to load 3D GLB model at "${url}": HTTP ${response.status}`;
-      console.error(`[GLB Loader] ${msg}`);
-      throw new Error(msg);
+    try {
+      await validateHeaderRange(url, 'no-cache');
+      resolvedGlbUrlCache.set(url, url);
+      return url;
+    } catch (firstErr) {
+      const bustUrl = withCacheBust(url);
+      console.warn(`[GLB Loader] Retrying header check with cache bypass (${bustUrl}) after failure:`, firstErr);
+      await validateHeaderRange(bustUrl, 'no-store');
+      resolvedGlbUrlCache.set(url, bustUrl);
+      return bustUrl;
     }
-
-    const contentType = (response.headers.get('content-type') || '').toLowerCase();
-    if (contentType.includes('text/html')) {
-      const msg = `Failed to load 3D GLB model at "${url}": server returned HTML instead of binary GLB data.`;
-      console.error(`[GLB Loader] ${msg}`);
-      throw new Error(msg);
-    }
-
-    const buffer = await response.arrayBuffer();
-    assertValidGlbBuffer(buffer, url, '3D GLB model');
   })().catch((err) => {
     glbValidationCache.delete(url);
+    resolvedGlbUrlCache.delete(url);
     throw err;
   });
 
-  glbValidationCache.set(url, checkPromise);
+  glbValidationCache.set(url, checkPromise as unknown as Promise<void>);
   return checkPromise;
 }
 
@@ -138,14 +156,14 @@ export function validateGlbUrlCached(url: string): Promise<void> {
  * Git LFS pointers or HTML fallback pages with an exact failing file path log.
  */
 export function useValidatedGLTF(path: string) {
-  use(validateGlbUrlCached(path));
-  return useGLTF(path);
+  const resolvedPath = use(validateGlbUrlCached(path));
+  return useGLTF(resolvedPath);
 }
 
 export function preloadValidatedGLTF(path: string): void {
   void validateGlbUrlCached(path)
-    .then(() => {
-      useGLTF.preload(path);
+    .then((resolvedPath) => {
+      useGLTF.preload(resolvedPath);
     })
     .catch(() => {
       // Exact failing path already logged by validateGlbUrlCached

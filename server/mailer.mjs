@@ -16,11 +16,32 @@ dotenv.config();
 let cachedTransporter = null;
 let lastUsedSignature = '';
 
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+  process.env.VERCEL_ENV ||
+  process.env.AWS_LAMBDA_FUNCTION_NAME
+);
+
+function isPlaceholderCredential(val) {
+  if (!val || typeof val !== 'string') return true;
+  const trimmed = val.trim().toLowerCase();
+  return (
+    trimmed.length === 0 ||
+    trimmed.startsWith('your_') ||
+    trimmed === 'your_email@gmail.com' ||
+    trimmed === 'your_gmail_app_password' ||
+    trimmed.endsWith('@example.com')
+  );
+}
+
 export function getGmailCredentials() {
   const user = (process.env.GMAIL_USER || process.env.GMAIL_SENDER_ADDRESS || '').trim();
   const rawPass = (process.env.GMAIL_APP_PASSWORD || '').trim();
   const pass = rawPass.replace(/\s+/g, ''); // Strip spaces from Gmail App Passwords
-  return { user, pass };
+  if (isPlaceholderCredential(user) || isPlaceholderCredential(pass)) {
+    return { user: '', pass: '', hasPlaceholder: Boolean(user || rawPass) };
+  }
+  return { user, pass, hasPlaceholder: false };
 }
 
 export function isGmailConfigured() {
@@ -62,12 +83,14 @@ export function getTransporter() {
  * Verify SMTP connection with Gmail servers.
  */
 export async function verifyMailConnection() {
-  const { user, pass } = getGmailCredentials();
+  const { user, pass, hasPlaceholder } = getGmailCredentials();
   if (!user || !pass) {
     return {
       configured: false,
       status: 'NOT_CONFIGURED',
-      error: 'Gmail credentials (GMAIL_USER and GMAIL_APP_PASSWORD) are not configured in the backend environment.',
+      error: hasPlaceholder
+        ? 'Gmail credentials (GMAIL_USER / GMAIL_APP_PASSWORD) still contain placeholder values. Set a real Gmail address and 16-character App Password in Vercel Environment Variables.'
+        : 'Gmail credentials (GMAIL_USER and GMAIL_APP_PASSWORD) are not configured in the backend environment.',
     };
   }
 
@@ -197,6 +220,11 @@ export async function sendVerificationEmail({ toEmail, recipientName, code, type
   const transporter = getTransporter();
 
   if (!transporter) {
+    if (IS_SERVERLESS) {
+      throw new Error(
+        'Email OTP delivery is not configured on the live server. Set real GMAIL_USER and GMAIL_APP_PASSWORD values (not placeholder text) in Vercel Environment Variables and redeploy.'
+      );
+    }
     console.log(`\n======================================================`);
     console.log(`[BioSphere AI Mailer] 🚀 DEV / LOCAL FALLBACK ACTIVE`);
     console.log(`[BioSphere AI Mailer] Recipient: ${toEmail} (${recipientName})`);

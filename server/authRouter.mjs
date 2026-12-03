@@ -23,7 +23,10 @@ import {
   checkRateLimit,
   checkDynamoHealth,
   markVerificationCodeVerified,
+  signStatelessOtpToken,
+  verifyStatelessOtpToken,
 } from './authDynamo.mjs';
+import { tursoAuthStore } from './tursoAuthStore.mjs';
 import { sendVerificationEmail, verifyMailConnection, isGmailConfigured } from './mailer.mjs';
 
 export const authRouter = express.Router();
@@ -64,8 +67,12 @@ authRouter.get('/status', async (req, res) => {
 
     res.json({
       success: true,
-      authMode: 'DYNAMODB_AND_GMAIL',
+      authMode: 'DYNAMODB_TURSO_AND_GMAIL',
       dynamoDb: dynamoCheck,
+      tursoAuth: {
+        configured: tursoAuthStore.isConfigured(),
+        persistentCrossContainer: tursoAuthStore.isConfigured(),
+      },
       gmail: {
         configured: isGmailConfigured(),
         status: mailCheck.status,
@@ -138,8 +145,8 @@ authRouter.post('/register/request-code', async (req, res) => {
     const code = generateVerificationCode();
     const passwordHash = (password && password.length >= 8) ? await hashPassword(password) : null;
 
-    // 3. Store verification record in DynamoDB (code is hashed with salt, never plaintext)
-    await storeVerificationCode({
+    // 3. Store verification record in DynamoDB -> Turso -> local store
+    const storedRecord = await storeVerificationCode({
       email: normalizedEmail,
       type: 'register',
       code,
@@ -151,6 +158,7 @@ authRouter.post('/register/request-code', async (req, res) => {
       },
       expirationMinutes: 10,
     });
+    const otpToken = signStatelessOtpToken(storedRecord);
 
     // 4. Send verification email via Gmail SMTP
     try {
@@ -173,6 +181,7 @@ authRouter.post('/register/request-code', async (req, res) => {
         success: true,
         message,
         normalizedEmail,
+        ...(otpToken ? { otpToken } : {}),
       });
     } catch (mailErr) {
       // Invalidate pending code if email delivery fails
@@ -197,7 +206,7 @@ authRouter.post('/register/request-code', async (req, res) => {
  * Step to verify 6-digit OTP inline before account creation
  */
 authRouter.post('/register/verify-otp', async (req, res) => {
-  const { email, code } = req.body;
+  const { email, code, otpToken } = req.body;
   if (!email || !code) {
     return res.status(400).json({ success: false, error: 'Email and 6-digit verification code are required.' });
   }
@@ -205,7 +214,8 @@ authRouter.post('/register/verify-otp', async (req, res) => {
   const normEmail = normalizeEmail(email);
 
   try {
-    const record = await getVerificationCodeRecord(normEmail, 'register');
+    const dbRecord = await getVerificationCodeRecord(normEmail, 'register');
+    const record = dbRecord || verifyStatelessOtpToken(otpToken, normEmail, 'register');
     if (!record) {
       return res.status(400).json({
         success: false,
@@ -239,12 +249,16 @@ authRouter.post('/register/verify-otp', async (req, res) => {
       });
     }
 
-    // Mark verified in record
-    await markVerificationCodeVerified(normEmail, 'register');
+    // Mark verified in record & reissue signed verified token for serverless resilience
+    if (dbRecord) {
+      await markVerificationCodeVerified(normEmail, 'register');
+    }
+    const verifiedOtpToken = signStatelessOtpToken({ ...record, isVerified: true });
 
     res.json({
       success: true,
       message: 'Email address verified successfully!',
+      ...(verifiedOtpToken ? { otpToken: verifiedOtpToken } : {}),
     });
   } catch (err) {
     console.error(`[BioSphere AI Auth] Error verifying register OTP:`, err.message);
@@ -257,7 +271,7 @@ authRouter.post('/register/verify-otp', async (req, res) => {
  * Validate 6-digit OTP, activate account in DynamoDB, and auto-login
  */
 authRouter.post('/register/verify-code', async (req, res) => {
-  const { email, code, fullName, password, confirmPassword } = req.body;
+  const { email, code, fullName, password, confirmPassword, otpToken } = req.body;
   if (!email) {
     return res.status(400).json({ success: false, error: 'Email address is required.' });
   }
@@ -265,7 +279,8 @@ authRouter.post('/register/verify-code', async (req, res) => {
   const normEmail = normalizeEmail(email);
 
   try {
-    const record = await getVerificationCodeRecord(normEmail, 'register');
+    const dbRecord = await getVerificationCodeRecord(normEmail, 'register');
+    const record = dbRecord || verifyStatelessOtpToken(otpToken, normEmail, 'register');
     if (!record) {
       return res.status(400).json({
         success: false,
@@ -380,7 +395,7 @@ authRouter.post('/register/verify-code', async (req, res) => {
  * Resend verification OTP with 60-second cooldown enforcement
  */
 authRouter.post('/resend-code', async (req, res) => {
-  const { email, type = 'register' } = req.body;
+  const { email, type = 'register', otpToken: incomingToken } = req.body;
   if (!email) {
     return res.status(400).json({ success: false, error: 'Email is required.' });
   }
@@ -388,7 +403,8 @@ authRouter.post('/resend-code', async (req, res) => {
   const normEmail = normalizeEmail(email);
 
   try {
-    const record = await getVerificationCodeRecord(normEmail, type);
+    const dbRecord = await getVerificationCodeRecord(normEmail, type);
+    const record = dbRecord || verifyStatelessOtpToken(incomingToken, normEmail, type);
     if (!record) {
       return res.status(400).json({ success: false, error: 'No active verification session. Please restart registration.' });
     }
@@ -405,13 +421,14 @@ authRouter.post('/resend-code', async (req, res) => {
 
     // Generate fresh OTP and store updated hash
     const newCode = generateVerificationCode();
-    await storeVerificationCode({
+    const storedRecord = await storeVerificationCode({
       email: normEmail,
       type,
       code: newCode,
       pendingData: record.pendingData,
       expirationMinutes: 10,
     });
+    const nextOtpToken = signStatelessOtpToken(storedRecord);
 
     const recipientName = record.pendingData?.fullName || 'BioSphere Scholar';
 
@@ -433,6 +450,7 @@ authRouter.post('/resend-code', async (req, res) => {
     res.json({
       success: true,
       message,
+      ...(nextOtpToken ? { otpToken: nextOtpToken } : {}),
     });
   } catch (err) {
     console.error(`[BioSphere AI Auth] Resend OTP error for ${normEmail}:`, err.message);
@@ -597,15 +615,17 @@ authRouter.post('/forgot-password/request-code', async (req, res) => {
     const user = await findUserByIdentifier(normEmail);
 
     // Generic response avoids email enumeration
+    let resetOtpToken = null;
     if (user) {
       const code = generateVerificationCode();
-      await storeVerificationCode({
+      const storedResetRecord = await storeVerificationCode({
         email: normEmail,
         type: 'password_reset',
         code,
         pendingData: { userId: user.userId, email: user.email },
         expirationMinutes: 10,
       });
+      resetOtpToken = signStatelessOtpToken(storedResetRecord);
 
       try {
         await sendVerificationEmail({
@@ -631,6 +651,7 @@ authRouter.post('/forgot-password/request-code', async (req, res) => {
       success: true,
       message: 'If an eligible account exists for this address, a verification code has been sent.',
       normalizedEmail: normEmail,
+      ...(resetOtpToken ? { otpToken: resetOtpToken } : {}),
     });
   } catch (err) {
     console.error(`[BioSphere AI Auth] Password reset request error:`, err.message);
@@ -643,7 +664,7 @@ authRouter.post('/forgot-password/request-code', async (req, res) => {
  * Verify reset OTP inline before entering new password
  */
 authRouter.post('/forgot-password/verify-otp', async (req, res) => {
-  const { email, code } = req.body;
+  const { email, code, otpToken } = req.body;
   if (!email || !code) {
     return res.status(400).json({ success: false, error: 'Email and 6-digit verification code are required.' });
   }
@@ -651,7 +672,8 @@ authRouter.post('/forgot-password/verify-otp', async (req, res) => {
   const normEmail = normalizeEmail(email);
 
   try {
-    const record = await getVerificationCodeRecord(normEmail, 'password_reset');
+    const dbRecord = await getVerificationCodeRecord(normEmail, 'password_reset');
+    const record = dbRecord || verifyStatelessOtpToken(otpToken, normEmail, 'password_reset');
     if (!record) {
       return res.status(400).json({
         success: false,
@@ -683,11 +705,15 @@ authRouter.post('/forgot-password/verify-otp', async (req, res) => {
     }
 
     // Mark verified
-    await markVerificationCodeVerified(normEmail, 'password_reset');
+    if (dbRecord) {
+      await markVerificationCodeVerified(normEmail, 'password_reset');
+    }
+    const verifiedOtpToken = signStatelessOtpToken({ ...record, isVerified: true });
 
     res.json({
       success: true,
       message: 'OTP verified successfully! You may now set your new password.',
+      ...(verifiedOtpToken ? { otpToken: verifiedOtpToken } : {}),
     });
   } catch (err) {
     console.error(`[BioSphere AI Auth] Error verifying reset OTP:`, err.message);
@@ -700,7 +726,7 @@ authRouter.post('/forgot-password/verify-otp', async (req, res) => {
  * Verify reset OTP and securely update password in DynamoDB
  */
 authRouter.post('/forgot-password/verify-and-reset', async (req, res) => {
-  const { email, code, newPassword, confirmNewPassword } = req.body;
+  const { email, code, newPassword, confirmNewPassword, otpToken } = req.body;
   if (!email || !newPassword) {
     return res.status(400).json({ success: false, error: 'Email and new password are required.' });
   }
@@ -716,7 +742,8 @@ authRouter.post('/forgot-password/verify-and-reset', async (req, res) => {
   const normEmail = normalizeEmail(email);
 
   try {
-    const record = await getVerificationCodeRecord(normEmail, 'password_reset');
+    const dbRecord = await getVerificationCodeRecord(normEmail, 'password_reset');
+    const record = dbRecord || verifyStatelessOtpToken(otpToken, normEmail, 'password_reset');
     if (!record) {
       return res.status(400).json({
         success: false,
