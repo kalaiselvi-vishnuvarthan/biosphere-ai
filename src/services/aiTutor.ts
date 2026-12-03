@@ -46,7 +46,7 @@ export interface AiTutorQueryOptions {
 
 class AiTutorService {
   private serverConfigured: boolean = true;
-  private activeModel: string = 'gemini-3.5-flash-lite';
+  private activeModel: string = 'gemini-2.5-flash';
 
   constructor() {
     // Check backend Gemini status on initialization
