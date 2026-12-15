@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { biologicalModelRegistry } from '../../data/biologicalLibrary/biologicalModelRegistry';
 import type { BiologicalCategory } from '../../data/biologicalLibrary/biologicalModelTypes';
+import { preloadValidatedGLTF } from '../../utils/glbLoader';
 
 interface BiologicalLibraryHubProps {
   onOpenModel: (modelId: string) => void;
@@ -139,6 +140,11 @@ export const BiologicalLibraryHub: React.FC<BiologicalLibraryHubProps> = ({ onOp
             return (
               <div
                 key={m.id}
+                onMouseEnter={() => {
+                  if (isIntegrated && m.assetPath?.endsWith('.glb')) {
+                    preloadValidatedGLTF(m.assetPath);
+                  }
+                }}
                 onClick={() => {
                   if (isIntegrated) onOpenModel(m.id);
                 }}

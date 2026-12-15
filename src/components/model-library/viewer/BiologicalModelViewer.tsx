@@ -28,6 +28,7 @@ import { Kidney3DCanvas, type KidneyViewMode } from './Kidney3DCanvas';
 import { ModelAiAssistant } from './ModelAiAssistant';
 import { CompactViewerControlsDock } from './CompactViewerControlsDock';
 import { GlobalLabelManager } from './GlobalLabelManager';
+import { ViewportLoadingOverlay } from './ViewportLoadingOverlay';
 import {
   loadModelLabels,
   saveModelLabels,
@@ -135,6 +136,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
   const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [viewerRetryKey, setViewerRetryKey] = useState<number>(0);
+  const [viewerResetCount, setViewerResetCount] = useState<number>(0);
 
   // Dynamic Global 3D Model Labels
   const [modelLabels, setModelLabels] = useState<Biological3DLabel[]>(() => loadModelLabels(model));
@@ -205,6 +207,36 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
   );
 
   const activeHierarchy = model.hierarchy?.[hierarchyLevel];
+
+  const sharedDockProps = {
+    model,
+    hierarchyLevel,
+    heartViewMode,
+    neuronViewMode,
+    brainViewMode,
+    systemOpacity,
+    onSystemOpacityChange: setSystemOpacity,
+    explodedAmount,
+    onExplodedAmountChange: setExplodedAmount,
+    isolatedStructureId,
+    onToggleIsolate: () => {
+      if (isolatedStructureId) {
+        setIsolatedStructureId(null);
+      } else if (selectedStructure) {
+        setIsolatedStructureId(selectedStructure.id);
+      }
+    },
+    selectedStructure,
+    showLabels,
+    onToggleLabels: () => setShowLabels((prev) => !prev),
+    onResetView: () => {
+      setSelectedStructure(null);
+      setIsolatedStructureId(null);
+      setSystemOpacity(1.0);
+      setExplodedAmount(0.0);
+      setViewerResetCount((c) => c + 1);
+    },
+  };
 
   return (
     <div className="relative w-full h-[calc(100vh-4rem)] flex flex-col bg-[#07111F] text-slate-100 overflow-hidden select-none">
@@ -587,7 +619,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
           {!leftPanelOpen && (
             <button
               onClick={() => setLeftPanelOpen(true)}
-              className="absolute top-4 left-4 z-20 p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-300 hover:text-cyan-400 hover:border-cyan-500 backdrop-blur-md shadow-lg transition-all"
+              className="absolute top-4 left-4 z-30 p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-300 hover:text-cyan-400 hover:border-cyan-500 backdrop-blur-md shadow-lg transition-all"
               title="Open Structure Tree"
             >
               <Layers className="w-4 h-4" />
@@ -602,14 +634,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
               onRetry={() => setViewerRetryKey((k) => k + 1)}
               onBackToLibrary={onBackToLibrary}
             >
-              <Suspense
-                fallback={
-                  <div className="w-full h-full flex flex-col items-center justify-center gap-3 bg-[#070B14] text-[#A5B4C7] text-xs font-mono">
-                    <RefreshCw className="w-5 h-5 text-[#20D5C2] animate-spin" />
-                    <span>Loading {model.name} 3D model...</span>
-                  </div>
-                }
-              >
+              <Suspense fallback={<ViewportLoadingOverlay modelName={model.name} />}>
                 {model.id === 'BIO-001' && (
                   <Heart3DCanvas
                     hierarchyLevel={hierarchyLevel}
@@ -782,7 +807,9 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                     labels={modelLabels}
                     activeLabelId={activeLabelId}
                     onSelectLabel={(lbl) => setActiveLabelId(lbl?.id || null)}
+                    leftPanelOpen={leftPanelOpen}
                     rightPanelOpen={rightPanelOpen}
+                    resetTrigger={viewerResetCount}
                   />
                 )}
 
@@ -808,37 +835,15 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
             </ModelViewportBoundary>
 
             {/* -----------------------------------------------------------------
-                GLOBAL COMPACT VIEWER CONTROLS DOCK (BOTTOM-RIGHT)
+                GLOBAL COMPACT VIEWER CONTROLS DOCK (FLOATING FOR OTHER MODELS)
                ----------------------------------------------------------------- */}
-            <CompactViewerControlsDock
-              model={model}
-              hierarchyLevel={hierarchyLevel}
-              heartViewMode={heartViewMode}
-              neuronViewMode={neuronViewMode}
-              brainViewMode={brainViewMode}
-              systemOpacity={systemOpacity}
-              onSystemOpacityChange={setSystemOpacity}
-              explodedAmount={explodedAmount}
-              onExplodedAmountChange={setExplodedAmount}
-              isolatedStructureId={isolatedStructureId}
-              onToggleIsolate={() => {
-                if (isolatedStructureId) {
-                  setIsolatedStructureId(null);
-                } else if (selectedStructure) {
-                  setIsolatedStructureId(selectedStructure.id);
-                }
-              }}
-              selectedStructure={selectedStructure}
-              showLabels={showLabels}
-              onToggleLabels={() => setShowLabels(!showLabels)}
-              onResetView={() => {
-                setSelectedStructure(null);
-                setIsolatedStructureId(null);
-                setSystemOpacity(1.0);
-                setExplodedAmount(0.0);
-              }}
-            />
+            {model.id !== 'BIO-010' && <CompactViewerControlsDock {...sharedDockProps} />}
           </div>
+
+          {/* Dedicated bottom control bar for BIO-010 so controls never obscure the kidney 3D model */}
+          {model.id === 'BIO-010' && (
+            <CompactViewerControlsDock dockMode="bar" {...sharedDockProps} />
+          )}
         </div>
 
         {/* ---------------------------------------------------------------------
@@ -1011,7 +1016,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                       )}
 
                       <div className="p-3 rounded-xl bg-cyan-950/30 border border-cyan-800/40 text-xs text-cyan-200">
-                        💡 <strong>Interactive Hint:</strong> Click on any heart chamber or great vessel in the 3D model, or select from the left sidebar to isolate structures, adjust opacity, or explode components.
+                        💡 <strong>Interactive Hint:</strong> Click on any anatomical structure in the {model.name} 3D model, or select from the left sidebar to isolate structures, adjust opacity, or explode components.
                       </div>
                     </div>
                   )}
@@ -1094,7 +1099,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
         {!rightPanelOpen && (
           <button
             onClick={() => setRightPanelOpen(true)}
-            className="absolute top-4 right-4 z-20 p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-300 hover:text-cyan-400 hover:border-cyan-500 backdrop-blur-md shadow-lg transition-all"
+            className="absolute top-4 right-4 z-30 p-2 rounded-xl bg-slate-900/90 border border-slate-800 text-slate-300 hover:text-cyan-400 hover:border-cyan-500 backdrop-blur-md shadow-lg transition-all"
             title="Open Details & AI Tutor"
           >
             <Info className="w-4 h-4" />
