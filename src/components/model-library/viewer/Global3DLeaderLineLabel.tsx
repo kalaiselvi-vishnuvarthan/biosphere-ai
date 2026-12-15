@@ -93,7 +93,13 @@ export const Global3DLeaderLineLabel: React.FC<Global3DLeaderLineLabelProps> = (
       <primitive object={lineObj} />
 
       {/* Billboarded HTML Badge */}
-      <Html position={targetPos} center distanceFactor={8} style={{ pointerEvents: 'auto' }}>
+      <Html
+        position={targetPos}
+        center
+        distanceFactor={8}
+        zIndexRange={[10, 0]}
+        style={{ pointerEvents: 'auto' }}
+      >
         <div
           onClick={(e) => {
             e.stopPropagation();

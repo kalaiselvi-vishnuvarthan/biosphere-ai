@@ -797,6 +797,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
                   <Kidney3DCanvas
                     hierarchyLevel={hierarchyLevel}
                     viewMode={kidneyViewMode}
+                    onViewModeChange={setKidneyViewMode}
                     selectedStructureId={selectedStructure?.id || null}
                     onSelectStructure={(struct) => setSelectedStructure(struct)}
                     systemOpacity={systemOpacity}
