@@ -30,15 +30,11 @@ export const OrganDetailCard: React.FC<OrganDetailCardProps> = ({
   
   const detail = organKey ? ORGAN_DETAILS_DATABASE[organKey] : null;
 
-  const isFemalePart = part.id.startsWith('VH_F_') || part.id.startsWith('Allen_') || part.id === 'female_skin';
-
   const scientificName = detail?.scientificName || part.name;
   const commonName = detail?.commonName || part.name;
   const location = detail?.location || `Anatomical region of the ${systemInfo?.name || part.system}`;
   const functionText = detail?.primaryFunction || systemInfo?.description || 'Essential anatomical structure supporting physiological homeostasis.';
-  const detailedDesc = detail?.detailedDescription || (isFemalePart
-    ? `Authentic adult female anatomical structure cataloged under Human Reference Atlas (HuBMAP v1.5 / NIH 3D Visible Human Female 3DPX-020992). Concept ID: ${part.conceptId || 'N/A'}. Classified under ${systemInfo?.name || part.system}.`
-    : `Official anatomical structure cataloged under BodyParts3D 4.0 reference atlas. Concept ID: ${part.conceptId || 'N/A'}. Classified under ${systemInfo?.name || part.system}.`);
+  const detailedDesc = detail?.detailedDescription || `Official anatomical structure cataloged under BodyParts3D 4.0 / Z-Anatomy reference atlas. Concept ID: ${part.conceptId || 'N/A'}. Classified under ${systemInfo?.name || part.system}.`;
 
   const connections = getConnectionsForStructure(part.id).length > 0
     ? getConnectionsForStructure(part.id)
@@ -148,7 +144,7 @@ export const OrganDetailCard: React.FC<OrganDetailCardProps> = ({
         )}
 
         <div className="text-[10px] text-[#71839A] font-mono border-t border-white/[0.06] pt-2">
-          Source: {detail?.attribution || (isFemalePart ? 'Human Reference Atlas (HuBMAP v1.5 / NIH 3DPX-020992) (CC BY 4.0)' : 'BodyParts3D 4.0 © Database Center for Life Science (CC BY 4.0)')}
+          Source: {detail?.attribution || 'BodyParts3D 4.0 © Database Center for Life Science (CC BY 4.0)'}
         </div>
       </div>
 
