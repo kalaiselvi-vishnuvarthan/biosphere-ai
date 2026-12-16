@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls } from '@react-three/drei';
 import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
@@ -308,7 +309,7 @@ export const Lungs3DCanvas: React.FC<Lungs3DCanvasProps> = ({
     <div className="relative w-full h-full bg-[#030712] select-none overflow-hidden">
       <LungsErrorBoundary key={retryKey} onRetry={() => setRetryKey((k) => k + 1)}>
         {/* 3D WebGL Canvas */}
-        <Canvas
+        <ResponsiveCanvas
           camera={{ position: [0, 0.0, 6.2], fov: 38 }}
           gl={{
             antialias: true,
@@ -354,7 +355,7 @@ export const Lungs3DCanvas: React.FC<Lungs3DCanvasProps> = ({
             maxDistance={12.0}
             maxPolarAngle={Math.PI / 1.05}
           />
-        </Canvas>
+        </ResponsiveCanvas>
       </LungsErrorBoundary>
 
       {/* Floating Ventilation Status Badge */}

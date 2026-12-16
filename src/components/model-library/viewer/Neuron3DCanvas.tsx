@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls, Html, Center } from '@react-three/drei';
 import { useValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
@@ -999,7 +1000,7 @@ export const Neuron3DCanvas: React.FC<Neuron3DCanvasProps> = ({
         </GlobalSimulationPanel>
       )}
 
-      <Canvas
+      <ResponsiveCanvas
         camera={{ position: [0, 0, 8.5], fov: 45 }}
         gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
         onPointerMissed={() => onSelectStructure(null)}
@@ -1048,7 +1049,7 @@ export const Neuron3DCanvas: React.FC<Neuron3DCanvasProps> = ({
           minDistance={2.0}
           maxDistance={15.0}
         />
-      </Canvas>
+      </ResponsiveCanvas>
     </div>
   );
 };

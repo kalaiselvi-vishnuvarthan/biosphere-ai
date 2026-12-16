@@ -6,7 +6,7 @@ import { AnatomyControls } from './AnatomyControls';
 import { AnatomySidebar } from './AnatomySidebar';
 import { OrganDetailCard } from './OrganDetailCard';
 import { MicroscopicAnatomyModal } from './MicroscopicAnatomyModal';
-import { PanelRightClose, PanelRightOpen } from 'lucide-react';
+import { PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 
 interface AnatomyViewerProps {
   onAskAiTutor: (prompt: string) => void;
@@ -18,7 +18,9 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
   onOpenLesson
 }) => {
   const [atlas, setAtlas] = useState<AtlasData | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
   const [selectedPart, setSelectedPart] = useState<Part | null>(null);
   const [microscopicModalOpen, setMicroscopicModalOpen] = useState(false);
   const [activeMicroscopicSpecimenId, setActiveMicroscopicSpecimenId] = useState<string | undefined>(undefined);
@@ -198,7 +200,7 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
   };
 
   return (
-    <div className="flex flex-col h-[calc(100vh-5rem)] gap-3 p-2 sm:p-4 bg-[#070a12] text-slate-100 overflow-hidden">
+    <div className="flex flex-col h-viewport-anatomy gap-2 sm:gap-3 p-2 sm:p-4 bg-[#070a12] text-slate-100 overflow-hidden">
       {/* Top Controls Toolbar */}
       <AnatomyControls
         sceneState={sceneState}
@@ -235,7 +237,7 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
 
           {/* Selected Organ Popover Card */}
           {selectedPart && (
-            <div className="absolute bottom-4 left-4 z-20">
+            <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:bottom-4 sm:left-4 z-20">
               <OrganDetailCard
                 part={selectedPart}
                 onClose={() => handleSelectPart(null)}
@@ -250,35 +252,57 @@ export const AnatomyViewer: React.FC<AnatomyViewerProps> = ({
           )}
         </div>
 
-        {/* Collapsible Sidebar */}
+        {/* Collapsible Sidebar (Mobile slide-over drawer below lg, inline sidebar on lg+) */}
         {sidebarOpen && (
-          <div className="w-80 shrink-0 h-full hidden lg:block transition-all duration-300">
-            <AnatomySidebar
-              atlas={atlas}
-              visibleSystems={sceneState.visibleSystems}
-              hiddenPartIds={sceneState.hiddenPartIds}
-              selectedPartId={sceneState.selectedPartId}
-              skinOption={sceneState.skinOption}
-              skinOpacity={sceneState.opacity}
-              onSelectSkinOption={handleSelectSkinOption}
-              onToggleSystem={handleToggleSystem}
-              onTogglePartVisibility={handleTogglePartVisibility}
-              onSelectPart={handleSelectPart}
-              onSelectAllSystems={() =>
-                setSceneState(prev => ({
-                  ...prev,
-                  visibleSystems: defaultVisibleSystems
-                }))
-              }
-              onDeselectAllSystems={() =>
-                setSceneState(prev => ({
-                  ...prev,
-                  visibleSystems: []
-                }))
-              }
-              onToggleVisceralGroup={handleToggleVisceralGroup}
+          <>
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30 lg:hidden"
+              onClick={() => setSidebarOpen(false)}
+              aria-hidden="true"
             />
-          </div>
+            <div className="fixed inset-y-0 right-0 z-40 w-[min(20rem,88vw)] h-full p-2 pt-16 bg-[#070a12]/95 border-l border-white/[0.08] lg:static lg:z-auto lg:w-80 lg:p-0 lg:bg-transparent lg:border-l-0 shrink-0 flex flex-col transition-all duration-300">
+              <div className="flex items-center justify-between pb-2 mb-1 border-b border-white/[0.08] lg:hidden">
+                <span className="text-xs font-bold uppercase tracking-wider text-cyan-300">
+                  Systems & Structures
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(false)}
+                  className="p-1.5 rounded-lg bg-[#0A1220] text-slate-300 hover:text-white border border-white/[0.08]"
+                  aria-label="Close Anatomy Panel"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="flex-1 min-h-0">
+                <AnatomySidebar
+                  atlas={atlas}
+                  visibleSystems={sceneState.visibleSystems}
+                  hiddenPartIds={sceneState.hiddenPartIds}
+                  selectedPartId={sceneState.selectedPartId}
+                  skinOption={sceneState.skinOption}
+                  skinOpacity={sceneState.opacity}
+                  onSelectSkinOption={handleSelectSkinOption}
+                  onToggleSystem={handleToggleSystem}
+                  onTogglePartVisibility={handleTogglePartVisibility}
+                  onSelectPart={handleSelectPart}
+                  onSelectAllSystems={() =>
+                    setSceneState(prev => ({
+                      ...prev,
+                      visibleSystems: defaultVisibleSystems
+                    }))
+                  }
+                  onDeselectAllSystems={() =>
+                    setSceneState(prev => ({
+                      ...prev,
+                      visibleSystems: []
+                    }))
+                  }
+                  onToggleVisceralGroup={handleToggleVisceralGroup}
+                />
+              </div>
+            </div>
+          </>
         )}
       </div>
 

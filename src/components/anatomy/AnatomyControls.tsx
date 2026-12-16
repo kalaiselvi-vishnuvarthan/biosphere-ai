@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import type { CameraView, SceneState, SkinOption, SystemId } from '../../types/anatomy';
 import {
   RotateCw,
@@ -11,7 +11,8 @@ import {
   RefreshCcw,
   Bone,
   ShieldCheck,
-  Microscope
+  Microscope,
+  SlidersHorizontal
 } from 'lucide-react';
 
 interface AnatomyControlsProps {
@@ -33,6 +34,8 @@ export const AnatomyControls: React.FC<AnatomyControlsProps> = ({
   onOpenMicroscopicView,
   selectedPartName
 }) => {
+  const [mobileAdvancedOpen, setMobileAdvancedOpen] = useState(false);
+
   const cameraPresets: { id: CameraView; label: string }[] = [
     { id: 'perspective', label: 'Perspective' },
     { id: 'front', label: 'Front' },
@@ -46,8 +49,8 @@ export const AnatomyControls: React.FC<AnatomyControlsProps> = ({
   return (
     <div className="liquid-glass-toolbar rounded-2xl p-2.5 sm:p-3 text-xs text-slate-200 shadow-2xl flex flex-col gap-2.5 select-none border border-white/[0.09]">
       {/* Row 1: Main Model & Camera Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-1 bg-[#0A1220] p-1 rounded-xl border border-white/[0.08]">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-2.5">
+        <div className="flex flex-wrap items-center gap-1 bg-[#0A1220] p-1 rounded-xl border border-white/[0.08]">
           <span className="text-[11px] text-[#71839A] px-1 font-mono uppercase">Model:</span>
           <button
             onClick={() => onUpdateState(prev => ({ ...prev, reproductiveSex: 'male' }))}
@@ -184,11 +187,26 @@ export const AnatomyControls: React.FC<AnatomyControlsProps> = ({
           >
             <RefreshCcw className="w-3.5 h-3.5" />
           </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileAdvancedOpen(prev => !prev)}
+            className={`sm:hidden px-2 py-1 rounded-lg text-xs font-medium flex items-center gap-1 transition border whitespace-nowrap cursor-pointer ${
+              mobileAdvancedOpen
+                ? 'bg-[#20D5C2]/15 text-[#20D5C2] border-[#20D5C2]/30'
+                : 'bg-[#101B2B] text-[#A5B4C7] hover:text-white border-white/[0.08]'
+            }`}
+            aria-expanded={mobileAdvancedOpen}
+            title="Toggle Sliders & Layers"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <span>Layers</span>
+          </button>
         </div>
       </div>
 
       {/* Row 2: Sliders & Quick Toggles */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-white/[0.08]">
+      <div className={`${mobileAdvancedOpen ? 'grid' : 'hidden sm:grid'} grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 pt-2 border-t border-white/[0.08]`}>
         <div className="flex flex-col gap-1">
           <div className="flex items-center justify-between text-xs">
             <span className="flex items-center gap-1 text-[#A5B4C7] font-medium">

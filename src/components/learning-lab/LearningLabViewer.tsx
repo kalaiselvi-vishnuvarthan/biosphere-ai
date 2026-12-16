@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Canvas } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../common/ResponsiveCanvas';
 import { OrbitControls, Stars } from '@react-three/drei';
 import {
   Sparkles,
@@ -40,10 +40,16 @@ export const LearningLabViewer: React.FC<LearningLabViewerProps> = ({ onBackToHu
     resetExplodedView
   } = useSimulationEngine();
 
-  // Drawer states
-  const [leftTreeOpen, setLeftTreeOpen] = useState(true);
-  const [rightPanelOpen, setRightPanelOpen] = useState(true);
-  const [bottomTimelineOpen, setBottomTimelineOpen] = useState(true);
+  // Drawer states (open by default on desktop >= 1024px, collapsed on mobile for unobstructed 3D canvas)
+  const [leftTreeOpen, setLeftTreeOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
+  const [rightPanelOpen, setRightPanelOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
+  const [bottomTimelineOpen, setBottomTimelineOpen] = useState(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 768
+  );
   const [rightTab, setRightTab] = useState<'info' | 'ai'>('info');
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -66,7 +72,7 @@ export const LearningLabViewer: React.FC<LearningLabViewerProps> = ({ onBackToHu
   return (
     <div
       ref={containerRef}
-      className="flex flex-col h-screen w-full bg-[#050811] text-slate-100 overflow-hidden select-none font-sans"
+      className="flex flex-col h-viewport-lab w-full bg-[#050811] text-slate-100 overflow-hidden select-none font-sans"
     >
       {/* 1. Scientific Lab Header */}
       <LabHeader
@@ -88,7 +94,7 @@ export const LearningLabViewer: React.FC<LearningLabViewerProps> = ({ onBackToHu
           {/* Subtle 3D Laboratory Grid / Glow */}
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(6,182,212,0.06),transparent_70%)] pointer-events-none" />
 
-          <Canvas
+          <ResponsiveCanvas
             camera={{ position: [0, 0.4, 4.2], fov: 45 }}
             gl={{ antialias: true, alpha: true }}
             shadows
@@ -122,10 +128,10 @@ export const LearningLabViewer: React.FC<LearningLabViewerProps> = ({ onBackToHu
               minDistance={1.2}
               maxDistance={12}
             />
-          </Canvas>
+          </ResponsiveCanvas>
 
           {/* Scientific HUD Overlay: SYSTEM OPACITY & EXPLODED VIEW */}
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 flex flex-wrap items-center gap-2 sm:gap-3 bg-[#0a0f1d]/90 border border-cyan-800/40 backdrop-blur-md px-3 sm:px-4 py-2 rounded-2xl shadow-2xl">
+          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-10 max-w-[calc(100vw-6rem)] flex flex-wrap items-center justify-center gap-2 sm:gap-3 bg-[#0a0f1d]/90 border border-cyan-800/40 backdrop-blur-md px-3 sm:px-4 py-2 rounded-2xl shadow-2xl">
             {/* 1. SYSTEM OPACITY */}
             <div className="flex items-center gap-2">
               <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold uppercase tracking-wider text-cyan-300">
@@ -223,9 +229,15 @@ export const LearningLabViewer: React.FC<LearningLabViewerProps> = ({ onBackToHu
           </div>
         </div>
 
-        {/* Right Drawer: Biological Detail & Gemini AI Assistant */}
+        {/* Right Drawer: Biological Detail & Gemini AI Assistant (Overlay on < lg, inline on lg+) */}
         {rightPanelOpen && (
-          <aside className="w-80 sm:w-96 h-[calc(100vh-3.5rem)] bg-[#070b16]/95 border-l border-cyan-950/70 flex flex-col z-20 backdrop-blur-md shrink-0 shadow-2xl">
+          <>
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30 lg:hidden"
+              onClick={() => setRightPanelOpen(false)}
+              aria-hidden="true"
+            />
+            <aside className="fixed inset-y-0 right-0 z-40 w-[min(24rem,90vw)] lg:static lg:w-80 xl:w-96 lg:z-20 h-full lg:h-[calc(100vh-3.5rem)] bg-[#070b16]/95 border-l border-cyan-950/70 flex flex-col backdrop-blur-md shrink-0 shadow-2xl">
             {/* Right Tabs Header */}
             <div className="p-2.5 border-b border-slate-800/80 flex items-center justify-between">
               <div className="flex items-center bg-slate-900/90 p-0.5 rounded-lg border border-slate-800">
@@ -287,6 +299,7 @@ export const LearningLabViewer: React.FC<LearningLabViewerProps> = ({ onBackToHu
               )}
             </div>
           </aside>
+          </>
         )}
       </div>
 

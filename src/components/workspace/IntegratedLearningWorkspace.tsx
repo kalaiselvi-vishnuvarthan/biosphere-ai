@@ -84,14 +84,16 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
   // 2. 3D Anatomy State & Preservation
   // --------------------------------------------------------------------------
   const [atlas, setAtlas] = useState<AtlasData | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(viewMode === '3d-only');
+  const [sidebarOpen, setSidebarOpen] = useState(
+    () => viewMode === '3d-only' && (typeof window === 'undefined' || window.innerWidth >= 1024)
+  );
   const [selectedPart, setSelectedPart] = useState<Part | null>(null);
   const [microscopicModalOpen, setMicroscopicModalOpen] = useState(false);
   const [activeMicroscopicSpecimenId, setActiveMicroscopicSpecimenId] = useState<string | undefined>(undefined);
 
   useEffect(() => {
     if (viewMode === '3d-only') {
-      setSidebarOpen(true);
+      setSidebarOpen(typeof window === 'undefined' ? true : window.innerWidth >= 1024);
     }
   }, [viewMode]);
 
@@ -533,7 +535,7 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
   }, [initialPrompt]);
 
   return (
-    <div className="flex flex-col h-[calc(100vh-4rem)] bg-[#070B14] text-slate-100 overflow-hidden">
+    <div className="flex flex-col h-viewport-app bg-[#070B14] text-slate-100 overflow-hidden">
       {/* Mobile Tab Switcher (Only in 3D + AI mode) */}
       {viewMode === '3d-ai' && (
         <div className="flex lg:hidden bg-[#0A1220] border-b border-white/[0.08] p-1.5 shrink-0 gap-1.5">
@@ -571,8 +573,8 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
         {/* 3D VIEWER: Dedicated 3D Toolbar, Multi-Panel Canvas, Anatomy Systems */}
         {/* ================================================================= */}
         <div
-          style={{ width: viewMode === '3d-only' ? '100%' : `${leftWidthPercent}%` }}
-          className={`h-full flex flex-col p-2 sm:p-3 gap-2 overflow-hidden transition-all duration-75 ${
+          style={{ '--pane-width': viewMode === '3d-only' ? '100%' : `${leftWidthPercent}%` } as React.CSSProperties}
+          className={`workspace-split-pane h-full flex flex-col p-2 sm:p-3 gap-2 overflow-hidden transition-all duration-75 ${
             viewMode === '3d-only' || mobileTab === 'visualisation' ? 'flex' : 'hidden lg:flex'
           }`}
         >
@@ -618,7 +620,7 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
 
               {/* Selected Organ Popover Card */}
               {selectedPart && (
-                <div className="absolute bottom-3 left-3 z-30 max-w-sm">
+                <div className="absolute bottom-3 left-3 right-3 sm:right-auto z-30 max-w-sm">
                   <OrganDetailCard
                     part={selectedPart}
                     onClose={() => handleSelectPart(null)}
@@ -633,29 +635,51 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
               )}
             </div>
 
-            {/* Collapsible Preserved Anatomy Sidebar */}
+            {/* Collapsible Preserved Anatomy Sidebar (Overlay drawer on < lg, inline on lg+) */}
             {sidebarOpen && (
-              <div className="w-80 shrink-0 h-full flex flex-col transition-all duration-300 z-20">
-                <AnatomySidebar
-                  atlas={atlas}
-                  visibleSystems={sceneState.visibleSystems}
-                  hiddenPartIds={sceneState.hiddenPartIds}
-                  selectedPartId={sceneState.selectedPartId}
-                  skinOption={sceneState.skinOption}
-                  skinOpacity={sceneState.opacity}
-                  onSelectSkinOption={handleSelectSkinOption}
-                  onToggleSystem={handleToggleSystem}
-                  onTogglePartVisibility={handleTogglePartVisibility}
-                  onSelectPart={handleSelectPart}
-                  onSelectAllSystems={() =>
-                    setSceneState(prev => ({ ...prev, visibleSystems: defaultVisibleSystems }))
-                  }
-                  onDeselectAllSystems={() =>
-                    setSceneState(prev => ({ ...prev, visibleSystems: [] }))
-                  }
-                  onToggleVisceralGroup={handleToggleVisceralGroup}
+              <>
+                <div
+                  className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30 lg:hidden"
+                  onClick={() => setSidebarOpen(false)}
+                  aria-hidden="true"
                 />
-              </div>
+                <div className="fixed inset-y-0 right-0 z-40 w-[min(20rem,88vw)] h-full p-2 pt-16 bg-[#070B14]/95 border-l border-white/[0.08] lg:static lg:w-80 lg:p-0 lg:bg-transparent lg:border-l-0 shrink-0 flex flex-col transition-all duration-300 lg:z-20">
+                  <div className="flex items-center justify-between pb-2 mb-1 border-b border-white/[0.08] lg:hidden">
+                    <span className="text-xs font-bold uppercase tracking-wider text-[#20D5C2]">
+                      Systems & Structures
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setSidebarOpen(false)}
+                      className="p-1.5 rounded-lg bg-[#0A1220] text-slate-300 hover:text-white border border-white/[0.08]"
+                      aria-label="Close Anatomy Panel"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="flex-1 min-h-0">
+                    <AnatomySidebar
+                      atlas={atlas}
+                      visibleSystems={sceneState.visibleSystems}
+                      hiddenPartIds={sceneState.hiddenPartIds}
+                      selectedPartId={sceneState.selectedPartId}
+                      skinOption={sceneState.skinOption}
+                      skinOpacity={sceneState.opacity}
+                      onSelectSkinOption={handleSelectSkinOption}
+                      onToggleSystem={handleToggleSystem}
+                      onTogglePartVisibility={handleTogglePartVisibility}
+                      onSelectPart={handleSelectPart}
+                      onSelectAllSystems={() =>
+                        setSceneState(prev => ({ ...prev, visibleSystems: defaultVisibleSystems }))
+                      }
+                      onDeselectAllSystems={() =>
+                        setSceneState(prev => ({ ...prev, visibleSystems: [] }))
+                      }
+                      onToggleVisceralGroup={handleToggleVisceralGroup}
+                    />
+                  </div>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -677,8 +701,8 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
         {/* ================================================================= */}
         {viewMode === '3d-ai' && (
           <div
-            style={{ width: `${100 - leftWidthPercent}%` }}
-            className={`h-full flex flex-col bg-[#0A1220] border-l border-white/[0.08] overflow-hidden ${
+            style={{ '--pane-width': `${100 - leftWidthPercent}%` } as React.CSSProperties}
+            className={`workspace-split-pane h-full flex flex-col bg-[#0A1220] border-l border-white/[0.08] overflow-hidden ${
               mobileTab === 'chat' ? 'w-full flex' : 'hidden lg:flex'
             }`}
           >

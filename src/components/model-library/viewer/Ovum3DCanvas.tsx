@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls, Center } from '@react-three/drei';
 import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
@@ -314,7 +315,7 @@ export const Ovum3DCanvas: React.FC<Ovum3DCanvasProps> = ({
   return (
     <div className="relative w-full h-full bg-[#030712] select-none overflow-hidden">
       {/* 3D WebGL Canvas */}
-      <Canvas
+      <ResponsiveCanvas
         camera={{ position: [0, 2.2, 4.8], fov: 42 }}
         gl={{
           antialias: true,
@@ -362,7 +363,7 @@ export const Ovum3DCanvas: React.FC<Ovum3DCanvasProps> = ({
           maxDistance={8.5}
           maxPolarAngle={Math.PI / 1.05}
         />
-      </Canvas>
+      </ResponsiveCanvas>
 
       {/* Floating Anatomical View Mode Selector */}
       <div className="absolute top-4 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 bg-slate-900/90 border border-slate-800 backdrop-blur-md p-1 rounded-full shadow-xl">

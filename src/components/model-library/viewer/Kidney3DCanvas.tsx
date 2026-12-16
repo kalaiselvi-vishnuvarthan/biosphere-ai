@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, useEffect, useCallback, Suspense } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls } from '@react-three/drei';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { useValidatedGLTF } from '../../../utils/glbLoader';
@@ -684,7 +685,7 @@ export const Kidney3DCanvas: React.FC<Kidney3DCanvasProps> = ({
       {showHud && (
         <div
           data-testid="kidney-hud-stack"
-          className={`shrink-0 z-20 bg-[#060c18]/95 border-b border-cyan-950/60 backdrop-blur-md py-2.5 px-3 flex flex-col gap-2.5 ${
+          className={`shrink-0 z-20 bg-[#060c18]/95 border-b border-cyan-950/60 backdrop-blur-md py-2 sm:py-2.5 px-2.5 sm:px-3 flex flex-col gap-2 sm:gap-2.5 max-h-[38dvh] overflow-y-auto sm:max-h-none sm:overflow-visible ${
             !leftPanelOpen ? 'pl-14' : ''
           } ${!rightPanelOpen ? 'pr-14' : ''}`}
         >
@@ -895,7 +896,7 @@ export const Kidney3DCanvas: React.FC<Kidney3DCanvasProps> = ({
           </button>
         )}
 
-        <Canvas
+        <ResponsiveCanvas
           camera={{ position: [0.0, 0.0, 6.8], fov: 38, near: 0.05, far: 100 }}
           gl={{ antialias: true, alpha: true, localClippingEnabled: true }}
         >
@@ -942,7 +943,7 @@ export const Kidney3DCanvas: React.FC<Kidney3DCanvasProps> = ({
             maxDistance={14.0}
             maxPolarAngle={Math.PI / 1.05}
           />
-        </Canvas>
+        </ResponsiveCanvas>
 
         <ViewportLoadingOverlay
           modelName="Human Kidney"

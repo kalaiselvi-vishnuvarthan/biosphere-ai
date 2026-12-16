@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls, Center } from '@react-three/drei';
 import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
@@ -387,15 +388,15 @@ export const Brain3DCanvas: React.FC<Brain3DCanvasProps> = ({
     <div className="relative w-full h-full bg-[#030712] select-none overflow-hidden">
       <BrainErrorBoundary key={retryKey} onRetry={() => setRetryKey((k) => k + 1)}>
         {/* 3D WebGL Canvas */}
-        <Canvas
+        <ResponsiveCanvas
           camera={{ position: [0, 1.2, 3.8], fov: 45 }}
           gl={{
             antialias: true,
-          alpha: false,
-          powerPreference: 'high-performance',
-          localClippingEnabled: true,
-        }}
-      >
+            alpha: false,
+            powerPreference: 'high-performance',
+            localClippingEnabled: true,
+          }}
+        >
         <color attach="background" args={['#030712']} />
         <ambientLight intensity={0.9} />
         <directionalLight position={[6, 8, 5]} intensity={1.6} castShadow />
@@ -443,7 +444,7 @@ export const Brain3DCanvas: React.FC<Brain3DCanvasProps> = ({
           maxDistance={8.5}
           maxPolarAngle={Math.PI / 1.05}
         />
-      </Canvas>
+      </ResponsiveCanvas>
     </BrainErrorBoundary>
 
       {/* Floating Sagittal Section / Medial Cutaway Toggle */}

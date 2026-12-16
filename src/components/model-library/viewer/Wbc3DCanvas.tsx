@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls, Center } from '@react-three/drei';
 import * as THREE from 'three';
 import { WBC_STRUCTURES } from '../../../data/biologicalLibrary/models/bio004WbcData';
@@ -668,7 +669,7 @@ export const Wbc3DCanvas: React.FC<Wbc3DCanvasProps> = ({
         </GlobalSimulationPanel>
       )}
 
-      <Canvas
+      <ResponsiveCanvas
         camera={{ position: [0, 0, 5.5], fov: 45 }}
         gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
         onPointerMissed={() => onSelectStructure(null)}
@@ -712,7 +713,7 @@ export const Wbc3DCanvas: React.FC<Wbc3DCanvasProps> = ({
           minDistance={2.0}
           maxDistance={10.0}
         />
-      </Canvas>
+      </ResponsiveCanvas>
     </div>
   );
 };

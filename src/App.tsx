@@ -187,7 +187,7 @@ export function App() {
 
           {/* Dedicated Conversational AI Tab */}
           {(currentRoute === 'ai' || currentRoute === 'tutor') && (
-            <div className="h-[calc(100vh-4rem)] p-2 sm:p-3">
+            <div className="h-viewport-app p-2 sm:p-3">
               <AiTutorChat
                 initialPrompt={tutorInitialPrompt}
                 initialDisciplineId={tutorDisciplineId}

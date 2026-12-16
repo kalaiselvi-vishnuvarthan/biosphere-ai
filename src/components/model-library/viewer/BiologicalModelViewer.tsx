@@ -132,8 +132,12 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
   // Panels & Tabs
   const [structureSearch, setStructureSearch] = useState<string>('');
   const [rightPanelTab, setRightPanelTab] = useState<'info' | 'labels' | 'ai' | 'attribution'>('info');
-  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(true);
-  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(true);
+  const [leftPanelOpen, setLeftPanelOpen] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
+  const [rightPanelOpen, setRightPanelOpen] = useState<boolean>(() =>
+    typeof window === 'undefined' ? true : window.innerWidth >= 1024
+  );
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
   const [viewerRetryKey, setViewerRetryKey] = useState<number>(0);
   const [viewerResetCount, setViewerResetCount] = useState<number>(0);
@@ -239,30 +243,30 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
   };
 
   return (
-    <div className="relative w-full h-[calc(100vh-4rem)] flex flex-col bg-[#07111F] text-slate-100 overflow-hidden select-none">
+    <div className="relative w-full h-viewport-app flex flex-col bg-[#07111F] text-slate-100 overflow-hidden select-none">
       {/* =========================================================================
           TOP NAVIGATION & STATUS BAR
          ========================================================================= */}
-      <header className="h-14 bg-[#07111F]/85 border-b border-teal-500/15 backdrop-blur-md px-4 flex items-center justify-between shrink-0 z-30">
-        <div className="flex items-center gap-3">
+      <header className="h-14 bg-[#07111F]/85 border-b border-teal-500/15 backdrop-blur-md px-3 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <button
             onClick={onBackToLibrary}
             data-testid="back-to-library-btn"
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 transition-colors"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700/80 text-xs font-semibold text-slate-200 transition-colors shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-cyan-400" />
-            <span>Library</span>
+            <span className="hidden xs:inline sm:inline">Library</span>
           </button>
 
           <div className="h-4 w-px bg-slate-800 hidden sm:block" />
 
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-rose-950/80 text-rose-300 border border-rose-800/60">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-rose-950/80 text-rose-300 border border-rose-800/60 shrink-0">
               {model.id}
             </span>
-            <h1 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-              {model.name}
-              <span className="text-xs text-slate-400 font-normal hidden md:inline italic">
+            <h1 className="text-xs sm:text-sm font-bold text-slate-100 flex items-center gap-2 truncate">
+              <span className="truncate">{model.name}</span>
+              <span className="text-xs text-slate-400 font-normal hidden md:inline italic shrink-0">
                 ({model.scientificName})
               </span>
             </h1>
@@ -497,15 +501,192 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
         </div>
       </header>
 
+      {/* Mobile / Tablet Compact Hierarchy & View Mode Bar (Hidden on lg+ desktop) */}
+      {(model.supportsHierarchy ||
+        (hierarchyLevel === 'organ' &&
+          ['BIO-001', 'BIO-002', 'BIO-005', 'BIO-008', 'BIO-009', 'BIO-010'].includes(model.id))) && (
+        <div className="lg:hidden bg-[#060c18]/95 border-b border-cyan-950/60 px-2.5 py-1.5 flex items-center gap-2 overflow-x-auto scrollbar-none shrink-0 z-20">
+          {model.supportsHierarchy && (
+            <div className="flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0 text-[11px]">
+              <button
+                onClick={() => {
+                  setHierarchyLevel('organ');
+                  setSelectedStructure(null);
+                }}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+                  hierarchyLevel === 'organ' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Organ
+              </button>
+              <button
+                onClick={() => {
+                  setHierarchyLevel('tissue');
+                  setSelectedStructure(null);
+                }}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+                  hierarchyLevel === 'tissue' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Tissue
+              </button>
+              <button
+                onClick={() => {
+                  setHierarchyLevel('cell');
+                  setSelectedStructure(null);
+                }}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap transition-colors ${
+                  hierarchyLevel === 'cell' ? 'bg-rose-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Cell
+              </button>
+            </div>
+          )}
+
+          {hierarchyLevel === 'organ' && model.id === 'BIO-001' && (
+            <div className="sm:hidden flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0 text-[11px]">
+              <button
+                onClick={() => setHeartViewMode('segmented')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${heartViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Segmented
+              </button>
+              <button
+                onClick={() => setHeartViewMode('sectioned')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${heartViewMode === 'sectioned' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Cross-Section
+              </button>
+              <button
+                onClick={() => setHeartViewMode('surface')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${heartViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Surface
+              </button>
+            </div>
+          )}
+
+          {hierarchyLevel === 'organ' && model.id === 'BIO-002' && (
+            <div className="sm:hidden flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0 text-[11px]">
+              <button
+                onClick={() => setNeuronViewMode('segmented')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${neuronViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Segmented
+              </button>
+              <button
+                onClick={() => setNeuronViewMode('surface')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${neuronViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                NIH 3D Scan
+              </button>
+            </div>
+          )}
+
+          {hierarchyLevel === 'organ' && model.id === 'BIO-005' && (
+            <div className="sm:hidden flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0 text-[11px]">
+              <button
+                onClick={() => setBrainViewMode('segmented')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${brainViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Allen Atlas
+              </button>
+              <button
+                onClick={() => setBrainViewMode('surface')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${brainViewMode === 'surface' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Surface Scan
+              </button>
+            </div>
+          )}
+
+          {hierarchyLevel === 'organ' && model.id === 'BIO-008' && (
+            <div className="sm:hidden flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0 text-[11px]">
+              <button
+                onClick={() => setLungsViewMode('segmented')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${lungsViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Lobar Anatomy
+              </button>
+              <button
+                onClick={() => setLungsViewMode('airway')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${lungsViewMode === 'airway' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Airway Tree
+              </button>
+              <button
+                onClick={() => setLungsViewMode('alveolar')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${lungsViewMode === 'alveolar' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Alveolar Unit
+              </button>
+            </div>
+          )}
+
+          {hierarchyLevel === 'organ' && model.id === 'BIO-009' && (
+            <div className="sm:hidden flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0 text-[11px]">
+              <button
+                onClick={() => setLiverViewMode('segmented')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${liverViewMode === 'segmented' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Gross Lobes
+              </button>
+              <button
+                onClick={() => setLiverViewMode('vascular')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${liverViewMode === 'vascular' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Porta Hepatis
+              </button>
+              <button
+                onClick={() => setLiverViewMode('lobule')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${liverViewMode === 'lobule' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Hepatic Lobule
+              </button>
+            </div>
+          )}
+
+          {hierarchyLevel === 'organ' && model.id === 'BIO-010' && (
+            <div className="sm:hidden flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800 shrink-0 text-[11px]">
+              <button
+                onClick={() => setKidneyViewMode('coronal_section')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${kidneyViewMode === 'coronal_section' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Coronal Section
+              </button>
+              <button
+                onClick={() => setKidneyViewMode('external')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${kidneyViewMode === 'external' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                External Capsule
+              </button>
+              <button
+                onClick={() => setKidneyViewMode('nephron')}
+                className={`px-2 py-1 rounded font-medium whitespace-nowrap ${kidneyViewMode === 'nephron' ? 'bg-cyan-600 text-white' : 'text-slate-400'}`}
+              >
+                Nephron Unit
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* =========================================================================
           MAIN WORKSPACE AREA: LEFT TREE + 3D CANVAS + RIGHT DETAILS/AI
          ========================================================================= */}
       <div className="relative flex-1 flex overflow-hidden">
         {/* ---------------------------------------------------------------------
-            LEFT PANEL: STRUCTURE TREE (Collapsible)
+            LEFT PANEL: STRUCTURE TREE (Overlay drawer below lg, inline on lg+)
            --------------------------------------------------------------------- */}
         {leftPanelOpen && (
-          <aside className="w-72 bg-[#080d1a]/95 border-r border-cyan-950/60 backdrop-blur-md flex flex-col shrink-0 z-20">
+          <>
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30 lg:hidden"
+              onClick={() => setLeftPanelOpen(false)}
+              aria-hidden="true"
+            />
+            <aside className="fixed inset-y-0 left-0 z-40 w-[min(19rem,88vw)] lg:static lg:w-72 lg:z-20 bg-[#080d1a]/95 border-r border-cyan-950/60 backdrop-blur-md flex flex-col shrink-0 shadow-2xl lg:shadow-none">
             <div className="p-3 border-b border-slate-800/80 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Layers className="w-4 h-4 text-cyan-400" />
@@ -609,6 +790,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
               </button>
             </div>
           </aside>
+          </>
         )}
 
         {/* ---------------------------------------------------------------------
@@ -848,10 +1030,16 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
         </div>
 
         {/* ---------------------------------------------------------------------
-            RIGHT PANEL: INFORMATION, GEMINI TUTOR, ATTRIBUTION (Collapsible)
+            RIGHT PANEL: INFORMATION, GEMINI TUTOR, ATTRIBUTION (Overlay drawer below lg)
            --------------------------------------------------------------------- */}
         {rightPanelOpen && (
-          <aside className="w-84 bg-[#080d1a]/95 border-l border-cyan-950/60 backdrop-blur-md flex flex-col shrink-0 z-20">
+          <>
+            <div
+              className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30 lg:hidden"
+              onClick={() => setRightPanelOpen(false)}
+              aria-hidden="true"
+            />
+            <aside className="fixed inset-y-0 right-0 z-40 w-[min(21rem,90vw)] lg:static lg:w-84 lg:z-20 bg-[#080d1a]/95 border-l border-cyan-950/60 backdrop-blur-md flex flex-col shrink-0 shadow-2xl lg:shadow-none">
             {/* Tabs */}
             <div className="p-2 border-b border-slate-800/80 bg-[#0a1022] flex items-center justify-between">
               <div className="flex items-center gap-1 bg-slate-900/90 p-0.5 rounded-lg border border-slate-800">
@@ -1094,6 +1282,7 @@ export const BiologicalModelViewer: React.FC<BiologicalModelViewerProps> = ({
               )}
             </div>
           </aside>
+          </>
         )}
 
         {/* Expand Right Panel Toggle */}

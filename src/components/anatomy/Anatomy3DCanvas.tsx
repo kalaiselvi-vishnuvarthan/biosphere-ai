@@ -7,6 +7,7 @@ import { anatomyLoader, type LoadedModelResult } from '../../services/anatomyLoa
 import { ANATOMY_SYSTEMS } from '../../data/anatomySystems';
 import { createExplosionLayout } from '../../utils/explosionLayout';
 import { PointerTap } from '../../utils/pointerTap';
+import { attachWebglContextListeners, getSafeDevicePixelRatio } from '../../utils/mobileWebgl';
 import { Loader2, AlertCircle, RefreshCw, User } from 'lucide-react';
 
 interface Anatomy3DCanvasProps {
@@ -25,6 +26,7 @@ export const Anatomy3DCanvas: React.FC<Anatomy3DCanvasProps> = ({
   const [loadingProgress, setLoadingProgress] = useState(0);
   const [loadingText, setLoadingText] = useState('Initializing 3D Anatomy Engine...');
   const [error, setError] = useState<string | null>(null);
+  const [contextLost, setContextLost] = useState(false);
 
   const activeModelResultRef = useRef<LoadedModelResult | null>(null);
   const latestStateRef = useRef<SceneState>(sceneState);
@@ -123,11 +125,22 @@ export const Anatomy3DCanvas: React.FC<Anatomy3DCanvasProps> = ({
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, window.innerWidth < 768 ? 1.5 : 2));
+    renderer.setPixelRatio(getSafeDevicePixelRatio());
     renderer.setClearColor('#070a12');
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;
+    renderer.domElement.style.touchAction = 'none';
+
+    const detachContextListeners = attachWebglContextListeners(
+      renderer.domElement,
+      renderer,
+      () => setContextLost(true),
+      () => {
+        setContextLost(false);
+        dirty = true;
+      }
+    );
 
     while (el.firstChild) {
       el.removeChild(el.firstChild);
@@ -586,7 +599,7 @@ export const Anatomy3DCanvas: React.FC<Anatomy3DCanvasProps> = ({
       if (!el.clientWidth || !el.clientHeight) return;
       layoutKey = '';
       lastState = null;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, el.clientWidth < 768 ? 1.5 : 2));
+      renderer.setPixelRatio(getSafeDevicePixelRatio());
       camera.aspect = el.clientWidth / el.clientHeight;
       camera.updateProjectionMatrix();
       renderer.setSize(el.clientWidth, el.clientHeight);
@@ -990,6 +1003,7 @@ export const Anatomy3DCanvas: React.FC<Anatomy3DCanvasProps> = ({
       partTexture.dispose();
       selectionTexture.dispose();
       hoverEl.remove();
+      detachContextListeners();
       renderer.dispose();
       renderer.domElement.remove();
       fitCameraRef.current = null;
@@ -1000,7 +1014,7 @@ export const Anatomy3DCanvas: React.FC<Anatomy3DCanvasProps> = ({
     <div className="relative w-full h-full min-h-0 bg-[#070a12] rounded-xl overflow-hidden border border-cyan-900/40 select-none flex flex-col">
       {/* Objective Fit Diagnostics HUD Overlay */}
       {sceneState.showFitDiagnostics && !loading && (
-        <div className="absolute top-3 left-3 z-20 max-w-sm sm:max-w-md bg-[#0a101d]/90 border border-emerald-500/40 backdrop-blur-md rounded-xl p-3 sm:p-4 text-xs text-slate-200 shadow-2xl flex flex-col gap-2.5 pointer-events-auto">
+        <div className="absolute top-3 left-3 right-3 sm:right-auto z-20 max-w-sm sm:max-w-md bg-[#0a101d]/90 border border-emerald-500/40 backdrop-blur-md rounded-xl p-3 sm:p-4 text-xs text-slate-200 shadow-2xl flex flex-col gap-2.5 pointer-events-auto max-h-[65dvh] overflow-y-auto">
           <div className="flex items-center justify-between border-b border-emerald-900/60 pb-2">
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse"></span>
@@ -1103,7 +1117,7 @@ export const Anatomy3DCanvas: React.FC<Anatomy3DCanvasProps> = ({
             {loadingText}
           </p>
 
-          <div className="w-72 bg-slate-800 rounded-full h-2 overflow-hidden border border-cyan-500/30">
+          <div className="w-full max-w-72 bg-slate-800 rounded-full h-2 overflow-hidden border border-cyan-500/30">
             <div
               className="bg-gradient-to-r from-cyan-500 to-teal-400 h-full transition-all duration-300 shadow-[0_0_10px_#06b6d4]"
               style={{ width: `${loadingProgress}%` }}
@@ -1128,8 +1142,28 @@ export const Anatomy3DCanvas: React.FC<Anatomy3DCanvasProps> = ({
         </div>
       )}
 
+      {/* WebGL Context Loss Recovery Overlay */}
+      {contextLost && !error && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#070a12]/90 backdrop-blur-sm p-6 text-center"
+        >
+          <p className="text-sm font-semibold text-amber-300 mb-1">3D Graphics Context Paused</p>
+          <p className="text-slate-400 text-xs mb-4 max-w-xs">
+            Your device temporarily paused WebGL rendering to conserve graphics memory.
+          </p>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-4 py-2 bg-[#20D5C2] hover:bg-[#1bbba9] text-[#070B14] rounded-lg text-xs font-semibold flex items-center gap-2 transition cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" /> Reload 3D View
+          </button>
+        </div>
+      )}
+
       {/* Canvas Mount Host */}
-      <div ref={hostRef} className="w-full h-full min-h-0 flex-1 cursor-grab active:cursor-grabbing" />
+      <div ref={hostRef} className="w-full h-full min-h-0 flex-1 cursor-grab active:cursor-grabbing touch-none" />
 
       {/* Convenient Return-to-Full-Body Floating Quick Action */}
       {!loading && !error && currentSex !== 'female' && (

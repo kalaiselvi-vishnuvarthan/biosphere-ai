@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, Suspense } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls } from '@react-three/drei';
 import { useValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
@@ -242,7 +243,7 @@ export const Liver3DCanvas: React.FC<Liver3DCanvasProps> = ({
 
   return (
     <div className="relative w-full h-full bg-[#030712] overflow-hidden select-none">
-      <Canvas
+      <ResponsiveCanvas
         camera={{ position: [0.0, 0.1, 7.0], fov: 36 }}
         gl={{ antialias: true, alpha: true }}
       >
@@ -277,7 +278,7 @@ export const Liver3DCanvas: React.FC<Liver3DCanvasProps> = ({
           maxDistance={12.0}
           maxPolarAngle={Math.PI / 1.05}
         />
-      </Canvas>
+      </ResponsiveCanvas>
 
       {/* Floating Status & Physiological Badge */}
       <div className="absolute top-4 left-4 z-10 flex flex-col gap-2">

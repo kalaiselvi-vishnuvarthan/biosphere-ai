@@ -90,7 +90,13 @@ export const StructureTreePanel: React.FC<StructureTreePanelProps> = ({
   }
 
   return (
-    <aside className="w-72 sm:w-80 h-[calc(100vh-3.5rem)] bg-[#070b16]/95 border-r border-cyan-950/70 flex flex-col z-20 backdrop-blur-md shrink-0 shadow-2xl">
+    <>
+      <div
+        className="fixed inset-0 bg-black/60 backdrop-blur-[2px] z-30 lg:hidden"
+        onClick={onToggle}
+        aria-hidden="true"
+      />
+      <aside className="fixed inset-y-0 left-0 z-40 w-[min(20rem,88vw)] lg:static lg:w-72 xl:w-80 lg:z-20 h-full lg:h-[calc(100vh-3.5rem)] bg-[#070b16]/95 border-r border-cyan-950/70 flex flex-col backdrop-blur-md shrink-0 shadow-2xl">
       {/* Panel Header */}
       <div className="p-3.5 border-b border-slate-800/80 flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -311,5 +317,6 @@ export const StructureTreePanel: React.FC<StructureTreePanelProps> = ({
         )}
       </div>
     </aside>
+    </>
   );
 };

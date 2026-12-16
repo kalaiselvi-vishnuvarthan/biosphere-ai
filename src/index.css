@@ -290,3 +290,42 @@ progress.biosphere-spinner:indeterminate {
     --track-color: Canvas;
   }
 }
+
+/* =========================================================================
+   MOBILE RESPONSIVENESS & SAFE VIEWPORT UTILITIES
+   (Scoped so desktop >= 1024px layout remains completely unchanged)
+   ========================================================================= */
+.h-viewport-app {
+  height: calc(100vh - 4rem);
+  height: calc(100dvh - 4rem);
+}
+
+.h-viewport-anatomy {
+  height: calc(100vh - 5rem);
+  height: calc(100dvh - 5rem);
+}
+
+.h-viewport-lab {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.workspace-split-pane {
+  width: 100%;
+}
+
+@media (min-width: 1024px) {
+  .workspace-split-pane {
+    width: var(--pane-width, 100%);
+  }
+}
+
+.scrollbar-none {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+

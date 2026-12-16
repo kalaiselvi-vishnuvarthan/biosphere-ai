@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState, useEffect, Suspense } from 'react';
-import { Canvas, useFrame } from '@react-three/fiber';
+import { useFrame } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../../common/ResponsiveCanvas';
 import { OrbitControls, Center } from '@react-three/drei';
 import { useValidatedGLTF, preloadValidatedGLTF } from '../../../utils/glbLoader';
 import * as THREE from 'three';
@@ -522,7 +523,7 @@ export const Heart3DCanvas: React.FC<Heart3DCanvasProps> = ({
         </GlobalSimulationPanel>
       )}
 
-      <Canvas
+      <ResponsiveCanvas
         style={{ width: '100%', height: '100%', display: 'block' }}
         camera={{ position: [0, 0, 4.6], fov: 45 }}
         gl={{ antialias: true, alpha: true, powerPreference: 'high-performance' }}
@@ -584,7 +585,7 @@ export const Heart3DCanvas: React.FC<Heart3DCanvasProps> = ({
           minDistance={1.8}
           maxDistance={9.0}
         />
-      </Canvas>
+      </ResponsiveCanvas>
     </div>
   );
 };

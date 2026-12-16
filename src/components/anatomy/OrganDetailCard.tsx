@@ -55,7 +55,7 @@ export const OrganDetailCard: React.FC<OrganDetailCardProps> = ({
   const microscopicSpecimenId = getMicroscopicSpecimenId();
 
   return (
-    <div className="liquid-glass-elevated rounded-2xl border border-white/[0.12] p-4 sm:p-5 text-slate-100 shadow-2xl max-w-md w-full relative select-none">
+    <div className="liquid-glass-elevated rounded-2xl border border-white/[0.12] p-3.5 sm:p-5 text-slate-100 shadow-2xl w-[min(28rem,calc(100vw-2rem))] sm:max-w-md sm:w-full relative select-none">
       <button
         onClick={onClose}
         className="absolute top-3 right-3 p-1 text-[#71839A] hover:text-white bg-[#0A1220] hover:bg-[#152337] rounded-lg transition cursor-pointer border border-white/[0.06]"
@@ -80,7 +80,7 @@ export const OrganDetailCard: React.FC<OrganDetailCardProps> = ({
         {scientificName} • ID: {part.id} {part.conceptId ? `(${part.conceptId})` : ''}
       </p>
 
-      <div className="space-y-2.5 text-xs text-slate-300 max-h-[320px] overflow-y-auto pr-1">
+      <div className="space-y-2.5 text-xs text-slate-300 max-h-[38dvh] sm:max-h-[320px] overflow-y-auto pr-1">
         <div className="bg-[#070B14] border border-white/[0.06] p-2.5 rounded-xl flex items-start gap-2">
           <MapPin className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
           <div>

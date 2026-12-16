@@ -1,5 +1,5 @@
 import React from 'react';
-import { Canvas } from '@react-three/fiber';
+import { ResponsiveCanvas } from '../common/ResponsiveCanvas';
 import { OrbitControls } from '@react-three/drei';
 import {
   HeartPulse,
@@ -19,7 +19,7 @@ interface LearningLabHubProps {
 // Compact Rotating 3D Preview for Cardiovascular Card
 const CardioPreview3D: React.FC = () => {
   return (
-    <Canvas camera={{ position: [0, 0, 3.2], fov: 45 }}>
+    <ResponsiveCanvas camera={{ position: [0, 0, 3.2], fov: 45 }}>
       <ambientLight intensity={0.7} />
       <pointLight position={[10, 10, 10]} intensity={1.2} color="#f43f5e" />
       <pointLight position={[-10, -10, -10]} intensity={0.6} color="#38bdf8" />
@@ -53,14 +53,14 @@ const CardioPreview3D: React.FC = () => {
       </group>
 
       <OrbitControls enableZoom={false} autoRotate autoRotateSpeed={2.5} />
-    </Canvas>
+    </ResponsiveCanvas>
   );
 };
 
 // Compact Rotating 3D Preview for Nervous System Card
 const NervousPreview3D: React.FC = () => {
   return (
-    <Canvas camera={{ position: [0, 0, 3.2], fov: 45 }}>
+    <ResponsiveCanvas camera={{ position: [0, 0, 3.2], fov: 45 }}>
       <ambientLight intensity={0.7} />
       <pointLight position={[10, 10, 10]} intensity={1.2} color="#06b6d4" />
       <pointLight position={[-10, -10, -10]} intensity={0.6} color="#8b5cf6" />
@@ -95,7 +95,7 @@ const NervousPreview3D: React.FC = () => {
       </group>
 
       <OrbitControls enableZoom={false} autoRotate autoRotateSpeed={2.5} />
-    </Canvas>
+    </ResponsiveCanvas>
   );
 };
 
