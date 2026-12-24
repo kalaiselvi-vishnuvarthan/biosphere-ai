@@ -60,7 +60,9 @@ class ScientificAiService {
    * Securely retrieve the active Gemini API key from server environment
    */
   getApiKey() {
-    return (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+    const candidates = [process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY]
+      .map(value => (value || '').trim());
+    return candidates.find(key => key.length > 10 && !/^your_/i.test(key)) || '';
   }
 
   /**
@@ -72,7 +74,7 @@ class ScientificAiService {
       key &&
       typeof key === 'string' &&
       key.trim().length > 10 &&
-      !key.startsWith('your_')
+      !/^your_/i.test(key)
     );
   }
 
