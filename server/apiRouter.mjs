@@ -1,4 +1,5 @@
 import express from 'express';
+import { createClient } from '@libsql/client';
 import {
   checkDynamoConnection,
   ensureTables,
@@ -15,6 +16,33 @@ import { checkAllTursoHealth } from './tursoClient.mjs';
 
 export const apiRouter = express.Router();
 
+async function checkKnowledgeHealth() {
+  const shards = await Promise.all(Array.from({ length: 10 }, async (_, i) => {
+    const n = i + 1;
+    const url = (process.env[`K_${n}_DATABASE_URL`] || '').trim();
+    const authToken = (process.env[`K_${n}_AUTH_TOKEN`] || '').trim();
+    if (!url || !authToken || url.includes('-example.') || authToken.startsWith('your_')) {
+      return { shardNumber: n, connected: false, status: 'NOT_CONFIGURED' };
+    }
+    let client;
+    let timer;
+    try {
+      client = createClient({ url, authToken });
+      await Promise.race([
+        client.execute('SELECT 1'),
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), 4000); }),
+      ]);
+      return { shardNumber: n, connected: true, status: 'CONNECTED' };
+    } catch {
+      return { shardNumber: n, connected: false, status: 'CONNECTION_FAILED' };
+    } finally {
+      clearTimeout(timer);
+      try { client?.close(); } catch { /* diagnostic cleanup */ }
+    }
+  }));
+  return { shards, connectedCount: shards.filter(s => s.connected).length };
+}
+
 /**
  * Health & Architecture Status Endpoint:
  * Returns real-time status of all three databases according to the architecture specification.
@@ -22,7 +50,7 @@ export const apiRouter = express.Router();
 apiRouter.get('/db/status', async (req, res) => {
   try {
     const dynamoStatus = await checkDynamoConnection();
-    const tursoStatus = await checkAllTursoHealth();
+    const [tursoStatus, knowledge] = await Promise.all([checkAllTursoHealth(), checkKnowledgeHealth()]);
 
     res.json({
       success: true,
@@ -32,21 +60,23 @@ apiRouter.get('/db/status', async (req, res) => {
           name: 'AWS DynamoDB',
           purpose: 'Application Backend (User Accounts, Permanent Shard Assignment, State, Rate Limiting)',
           region: dynamoStatus.region,
-          status: dynamoStatus.connected ? 'CONNECTED' : 'SCP_RESTRICTED',
+          status: dynamoStatus.connected ? 'CONNECTED' : dynamoStatus.scpDenial ? 'SCP_RESTRICTED' : dynamoStatus.errorCode === 'UnrecognizedClientException' ? 'INVALID_CREDENTIALS' : 'CONNECTION_FAILED',
           connected: dynamoStatus.connected,
           tables: {
             usersTable: TABLE_USERS,
             progressTable: TABLE_PROGRESS,
             quizTable: TABLE_QUIZ,
           },
-          details: dynamoStatus,
+          details: { connected: dynamoStatus.connected, errorCode: dynamoStatus.errorCode, scpDenial: Boolean(dynamoStatus.scpDenial) },
         },
         database2_TursoBiologyKnowledge: {
           name: 'Turso (10 Knowledge Databases)',
           purpose: 'Scientific Knowledge Base (Peer-Reviewed Curricula, RAG Grounding, Language Understanding)',
-          status: 'CONNECTED',
-          connected: true,
+          status: knowledge.connectedCount === 10 ? 'CONNECTED' : 'PARTIAL_OR_DISCONNECTED',
+          connected: knowledge.connectedCount === 10,
           shardsCount: 10,
+          connectedCount: knowledge.connectedCount,
+          shards: knowledge.shards,
         },
         database3_TursoChatAndTrainingLogs: {
           name: 'Turso (6 Shards: training-log-1 to training-log-6)',
@@ -72,6 +102,9 @@ apiRouter.get('/db/status', async (req, res) => {
  */
 apiRouter.post('/db/provision-tables', async (req, res) => {
   try {
+    if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+      return res.status(403).json({ success: false, error: 'Use the administrative database setup script.' });
+    }
     const result = await ensureTables();
     res.json({ success: true, result });
   } catch (err) {
