@@ -63,7 +63,7 @@ export function signStatelessOtpToken(record) {
         pendingData: record.pendingData || null,
       })
     ).toString('base64url');
-    const sig = crypto.createHmac('sha256', HMAC_SECRET).update(`otp:${payload}`).digest('base64url');
+    const sig = crypto.createHmac('sha256', requireHmacSecret()).update(`otp:${payload}`).digest('base64url');
     return `${payload}.${sig}`;
   } catch {
     return null;
@@ -74,7 +74,7 @@ export function verifyStatelessOtpToken(token, expectedEmail, expectedType) {
   if (!token || typeof token !== 'string' || !token.includes('.')) return null;
   const [payload, sig] = token.split('.');
   if (!payload || !sig) return null;
-  const expectedSig = crypto.createHmac('sha256', HMAC_SECRET).update(`otp:${payload}`).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', requireHmacSecret()).update(`otp:${payload}`).digest('base64url');
   if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
     return null;
   }
@@ -92,7 +92,7 @@ export function signStatelessSessionToken({ userId, isGuest = false, expiresAt }
   const payload = Buffer.from(
     JSON.stringify({ sessionId: generateSessionId(), userId, isGuest: Boolean(isGuest), expiresAt })
   ).toString('base64url');
-  const sig = crypto.createHmac('sha256', HMAC_SECRET).update(`sess:${payload}`).digest('base64url');
+  const sig = crypto.createHmac('sha256', requireHmacSecret()).update(`sess:${payload}`).digest('base64url');
   return `sess_v1.${payload}.${sig}`;
 }
 
@@ -101,7 +101,7 @@ export function verifyStatelessSessionToken(token) {
   const parts = token.split('.');
   if (parts.length !== 3) return null;
   const [, payload, sig] = parts;
-  const expectedSig = crypto.createHmac('sha256', HMAC_SECRET).update(`sess:${payload}`).digest('base64url');
+  const expectedSig = crypto.createHmac('sha256', requireHmacSecret()).update(`sess:${payload}`).digest('base64url');
   if (sig.length !== expectedSig.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
     return null;
   }
@@ -119,7 +119,15 @@ export function verifyStatelessSessionToken(token) {
   }
 }
 
-const HMAC_SECRET = process.env.AUTH_HMAC_SECRET || 'biosphere-auth-secret-key-3databases-2026';
+const configuredHmac = (process.env.AUTH_HMAC_SECRET || '').trim();
+const productionRuntime = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
+const HMAC_SECRET = configuredHmac && !configuredHmac.startsWith('your_') && configuredHmac.length >= 32
+  ? configuredHmac
+  : productionRuntime ? null : crypto.randomBytes(32).toString('hex');
+function requireHmacSecret() {
+  if (!HMAC_SECRET) throw new Error('Authentication signing secret is not configured securely.');
+  return HMAC_SECRET;
+}
 const region = process.env.AWS_REGION || 'us-east-1';
 
 // Support standard AWS credentials from environment or AWS credential chain
@@ -128,6 +136,7 @@ if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
   clientConfig.credentials = {
     accessKeyId: process.env.AWS_ACCESS_KEY_ID,
     secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
+    ...(process.env.AWS_SESSION_TOKEN ? { sessionToken: process.env.AWS_SESSION_TOKEN } : {}),
   };
 }
 
@@ -207,7 +216,7 @@ export function generateVerificationCode() {
  */
 export function hashCode(code, salt) {
   return crypto
-    .createHmac('sha256', HMAC_SECRET)
+    .createHmac('sha256', requireHmacSecret())
     .update(`${code}:${salt}`)
     .digest('hex');
 }
