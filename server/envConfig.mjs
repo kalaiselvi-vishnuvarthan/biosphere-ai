@@ -3,9 +3,29 @@
  * Centralizes placeholder rejection, runtime detection, and credential normalization
  * so every server module enforces identical rules.
  */
+import fs from 'fs';
+import path from 'path';
+import dotenv from 'dotenv';
 
 const PLACEHOLDER_PREFIX_RE =
   /^(?:your_|change_?me|replace_|paste_|placeholder|example|todo|xxx|undefined|null|none|<[^>]+>)/i;
+
+let envLoaded = false;
+export function loadLocalEnv() {
+  if (envLoaded) return;
+  envLoaded = true;
+  if (process.env.VERCEL || process.env.RENDER) return;
+  const cwd = process.cwd();
+  const candidates = ['.env.development.local', '.env.local', '.env'];
+  for (const file of candidates) {
+    const full = path.join(cwd, file);
+    if (fs.existsSync(full)) {
+      dotenv.config({ path: full, quiet: true });
+    }
+  }
+}
+
+loadLocalEnv();
 
 export function cleanEnvValue(value) {
   if (typeof value !== 'string') return '';

@@ -12,8 +12,9 @@ import { apiRouter } from './apiRouter.mjs';
 import { authRouter } from './authRouter.mjs';
 import { chatRouter } from './chatRouter.mjs';
 import { runAllTursoMigrations } from './tursoClient.mjs';
-import { cleanEnvValue, isProductionRuntime } from './envConfig.mjs';
+import { cleanEnvValue, isProductionRuntime, loadLocalEnv } from './envConfig.mjs';
 
+loadLocalEnv();
 dotenv.config();
 
 let initPromise = null;

@@ -8,7 +8,9 @@
 import dotenv from 'dotenv';
 import { checkAllTursoHealth, getShardConfig, getTursoClientForShard, runAllTursoMigrations } from '../server/tursoClient.mjs';
 import { tursoAuthStore } from '../server/tursoAuthStore.mjs';
+import { loadLocalEnv } from '../server/envConfig.mjs';
 
+loadLocalEnv();
 dotenv.config();
 
 async function setupTurso() {
