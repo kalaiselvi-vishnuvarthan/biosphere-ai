@@ -233,6 +233,11 @@ async function run() {
       });
 
       await test('Full Auth Lifecycle: register -> OTP verify -> session /api/auth/me -> login (>5x ok) -> switch-account -> logout -> 401', async () => {
+        const prevGmailUser = process.env.GMAIL_USER;
+        const prevGmailPass = process.env.GMAIL_APP_PASSWORD;
+        process.env.GMAIL_USER = '';
+        process.env.GMAIL_APP_PASSWORD = '';
+        try {
         const email = `audit_${Date.now()}@gmail.com`;
         const password = 'BiologyPassword123';
 
@@ -318,6 +323,12 @@ async function run() {
         });
         const meAfterData = await meAfterLogout.json();
         assert.equal(meAfterData.authenticated, false);
+        } finally {
+          if (prevGmailUser === undefined) delete process.env.GMAIL_USER;
+          else process.env.GMAIL_USER = prevGmailUser;
+          if (prevGmailPass === undefined) delete process.env.GMAIL_APP_PASSWORD;
+          else process.env.GMAIL_APP_PASSWORD = prevGmailPass;
+        }
       });
 
       await test('Turso-only mode (TURSO_DATABASE_URL + STORAGE_BACKEND=turso) persists Auth, Profiles, Quizzes, and Chat via libSQL', () => {
@@ -447,6 +458,8 @@ async function run() {
               STORAGE_BACKEND: 'turso',
               TURSO_DATABASE_URL: dbUrl,
               TURSO_AUTH_TOKEN: 'local_libsql_test_token',
+              GMAIL_USER: '',
+              GMAIL_APP_PASSWORD: '',
             },
             encoding: 'utf8',
           });

@@ -368,23 +368,34 @@ async function runTests() {
 
     // POINT 4: Registration request validation & no OTP in response
     try {
-      const res = await fetch(`${BASE_URL}/register/request-code`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: 'Test Scholar',
-          email: 'test_sec_user@gmail.com',
-          password: 'password123',
-          confirmPassword: 'password123',
-        }),
-      });
+      const prevGUser = process.env.GMAIL_USER;
+      const prevGPass = process.env.GMAIL_APP_PASSWORD;
+      process.env.GMAIL_USER = '';
+      process.env.GMAIL_APP_PASSWORD = '';
+      try {
+        const res = await fetch(`${BASE_URL}/register/request-code`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fullName: 'Test Scholar',
+            email: 'test_sec_user@gmail.com',
+            password: 'password123',
+            confirmPassword: 'password123',
+          }),
+        });
 
-      const data = await res.json();
-      // Inspect payload: Never contain OTP or code!
-      assert(data.code === undefined, 'Security violation: OTP found in API response!');
-      assert(data.otp === undefined, 'Security violation: OTP found in API response!');
-      assert(data.verificationCode === undefined, 'Security violation: verificationCode found in API response!');
-      pass('Registration endpoint NEVER exposes OTP or verificationCode in API response');
+        const data = await res.json();
+        // Inspect payload: Never contain OTP or code!
+        assert(data.code === undefined, 'Security violation: OTP found in API response!');
+        assert(data.otp === undefined, 'Security violation: OTP found in API response!');
+        assert(data.verificationCode === undefined, 'Security violation: verificationCode found in API response!');
+        pass('Registration endpoint NEVER exposes OTP or verificationCode in API response');
+      } finally {
+        if (prevGUser === undefined) delete process.env.GMAIL_USER;
+        else process.env.GMAIL_USER = prevGUser;
+        if (prevGPass === undefined) delete process.env.GMAIL_APP_PASSWORD;
+        else process.env.GMAIL_APP_PASSWORD = prevGPass;
+      }
     } catch (e) { fail('No OTP in API response', e); }
 
     // POINT 12: Logout invalidates session
