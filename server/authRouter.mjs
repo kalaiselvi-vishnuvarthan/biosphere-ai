@@ -31,7 +31,7 @@ import {
 } from './authDynamo.mjs';
 import { tursoAuthStore } from './tursoAuthStore.mjs';
 import { sendVerificationEmail, verifyMailConnection, isGmailConfigured } from './mailer.mjs';
-import { isProductionRuntime } from './envConfig.mjs';
+import { isProductionRuntime, resolveStorageBackend } from './envConfig.mjs';
 
 export const authRouter = express.Router();
 
@@ -94,13 +94,16 @@ authRouter.get('/status', async (req, res) => {
       success: true,
       authMode: 'DYNAMODB_AND_GMAIL',
       hmacConfigured: isHmacConfigured(),
-      persistenceMode: dynamoCheck.connected
-        ? 'AWS_DYNAMODB'
-        : tursoAuthStore.isConfigured()
-          ? 'TURSO_FALLBACK'
-          : isProductionRuntime()
-            ? 'DEGRADED_EPHEMERAL'
-            : 'LOCAL_FILE_STORE',
+      persistenceMode:
+        resolveStorageBackend() === 'turso' && tursoAuthStore.isConfigured()
+          ? 'TURSO_PRIMARY'
+          : dynamoCheck.connected
+            ? 'AWS_DYNAMODB'
+            : tursoAuthStore.isConfigured()
+              ? 'TURSO_FALLBACK'
+              : isProductionRuntime()
+                ? 'DEGRADED_EPHEMERAL'
+                : 'LOCAL_FILE_STORE',
       persistentCrossContainer,
       dynamoDb: dynamoCheck,
       tursoAuth: {

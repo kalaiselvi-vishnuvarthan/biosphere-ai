@@ -14,7 +14,7 @@ import { OracleKnowledgeBaseContract, OracleInteractionLogsContract } from './or
 
 import { checkAllTursoHealth } from './tursoClient.mjs';
 import { tursoAuthStore } from './tursoAuthStore.mjs';
-import { cleanEnvValue, getSafeAwsCredentials, isProductionRuntime, isTursoUrlConfigured } from './envConfig.mjs';
+import { cleanEnvValue, isProductionRuntime, isTursoUrlConfigured, resolveStorageBackend } from './envConfig.mjs';
 import { getSession } from './authDynamo.mjs';
 import { extractSessionId } from './authRouter.mjs';
 
@@ -146,10 +146,7 @@ async function verifyOptionalSessionOwnership(req, targetUserId) {
 }
 
 function shouldPreferTurso() {
-  const mode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
-  if (mode === 'turso') return true;
-  if (mode === 'dynamodb') return false;
-  return !getSafeAwsCredentials().configured && tursoAuthStore.isConfigured();
+  return resolveStorageBackend() === 'turso';
 }
 
 /**

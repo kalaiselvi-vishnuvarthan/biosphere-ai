@@ -8,7 +8,7 @@
 import express from 'express';
 import { getSession, findUserById } from './authDynamo.mjs';
 import { calculateShardNumber, checkAllTursoHealth, getChatDatabaseForUser, getShardConfig } from './tursoClient.mjs';
-import { cleanEnvValue, getSafeAwsCredentials } from './envConfig.mjs';
+import { getSafeAwsCredentials, resolveStorageBackend } from './envConfig.mjs';
 import {
   listConversations,
   getConversationWithMessages,
@@ -112,13 +112,14 @@ async function requireAuth(req, res, next) {
       });
     }
 
-    const storageMode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
+    const storageMode = resolveStorageBackend();
     const candidateSeq = Number(user.registrationSequence) || 1;
     const assignedShard = Number(user.shardNumber) || calculateShardNumber(candidateSeq);
     const shardCfg = getShardConfig(assignedShard);
     const useDynamoChat =
-      storageMode === 'dynamodb' ||
-      (storageMode === 'auto' && !shardCfg.configured && getSafeAwsCredentials().configured);
+      storageMode === 'dynamodb' &&
+      !shardCfg.configured &&
+      getSafeAwsCredentials().configured;
 
     if (useDynamoChat) {
       req.auth = {

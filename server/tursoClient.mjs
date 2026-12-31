@@ -17,7 +17,7 @@ import dns from 'dns';
 try { dns.setDefaultResultOrder('ipv4first'); } catch (e) {}
 import { createClient } from '@libsql/client';
 import dotenv from 'dotenv';
-import { cleanEnvValue, isTursoUrlConfigured } from './envConfig.mjs';
+import { cleanEnvValue, isTursoUrlConfigured, resolveStorageBackend } from './envConfig.mjs';
 dotenv.config();
 
 export const TOTAL_SHARDS = 6;
@@ -83,9 +83,8 @@ export function getShardConfig(shardNumber) {
     };
   }
 
-  // When STORAGE_BACKEND=turso is explicitly enabled and only Shard 1 is configured, share Shard 1 cleanly
-  const backendMode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
-  if (backendMode === 'turso' && num !== 1) {
+  // When Turso is the active backend and only Shard 1 is configured, share Shard 1 cleanly
+  if (resolveStorageBackend() === 'turso' && num !== 1) {
     const s1Url = cleanEnvValue(process.env.TURSO_TRAINING_LOG_1_URL);
     const s1Token = cleanEnvValue(process.env.TURSO_TRAINING_LOG_1_AUTH_TOKEN);
     if (isTursoUrlConfigured(s1Url, s1Token)) {

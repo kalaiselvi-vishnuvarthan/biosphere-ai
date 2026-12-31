@@ -310,7 +310,7 @@ async function run() {
           try {
             const statusRes = await fetch(base + '/api/auth/status');
             const statusJson = await statusRes.json();
-            assert.equal(statusJson.persistenceMode, 'TURSO_FALLBACK');
+            assert.equal(statusJson.persistenceMode, 'TURSO_PRIMARY');
             assert.equal(statusJson.persistentCrossContainer, true);
 
             const email = 'turso_only@gmail.com';

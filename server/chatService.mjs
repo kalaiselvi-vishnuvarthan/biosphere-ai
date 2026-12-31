@@ -12,7 +12,7 @@
 
 import crypto from 'crypto';
 import { getShardConfig, getTursoClientForShard } from './tursoClient.mjs';
-import { cleanEnvValue, getSafeAwsCredentials } from './envConfig.mjs';
+import { getSafeAwsCredentials, resolveStorageBackend } from './envConfig.mjs';
 import {
   listDynamoConversations,
   getDynamoConversationWithMessages,
@@ -25,9 +25,8 @@ import {
 } from './chatDynamo.mjs';
 
 export function resolveChatStorageBackend(shardNumber = 1) {
-  const mode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
-  if (mode === 'dynamodb') return 'dynamodb';
-  if (mode === 'turso') return 'turso';
+  const backend = resolveStorageBackend();
+  if (backend === 'dynamodb') return 'dynamodb';
   const cfg = getShardConfig(shardNumber);
   if (cfg.configured) return 'turso';
   if (getSafeAwsCredentials().configured) return 'dynamodb';

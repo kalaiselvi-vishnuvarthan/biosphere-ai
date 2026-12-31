@@ -93,3 +93,39 @@ export function isTursoUrlConfigured(url, token) {
   }
   return /^libsql:\/\//i.test(cleanUrl) || /^https?:\/\//i.test(cleanUrl);
 }
+
+export function isAnyTursoConfigured() {
+  if (
+    isTursoUrlConfigured(
+      cleanEnvValue(process.env.TURSO_DATABASE_URL),
+      cleanEnvValue(process.env.TURSO_AUTH_TOKEN)
+    )
+  ) {
+    return true;
+  }
+  for (let i = 1; i <= 6; i++) {
+    if (
+      isTursoUrlConfigured(
+        cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${i}_URL`]),
+        cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${i}_AUTH_TOKEN`])
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Determine active primary persistence backend.
+ * Uses Turso by default whenever configured (or when STORAGE_BACKEND=turso) so all
+ * login, OTP, sessions, user profiles, quizzes, and chat history run on Turso cleanly.
+ */
+export function resolveStorageBackend() {
+  const explicit = cleanEnvValue(process.env.STORAGE_BACKEND).toLowerCase();
+  if (explicit === 'dynamodb') return 'dynamodb';
+  if (explicit === 'turso') return 'turso';
+  if (isAnyTursoConfigured()) return 'turso';
+  if (getSafeAwsCredentials().configured) return 'dynamodb';
+  return 'turso';
+}

@@ -24,6 +24,7 @@ import {
   getConfiguredSecret,
   getSafeAwsCredentials,
   isProductionRuntime,
+  resolveStorageBackend,
 } from './envConfig.mjs';
 
 dotenv.config();
@@ -32,7 +33,7 @@ const awsCredState = getSafeAwsCredentials();
 let dynamoUnavailableUntil = awsCredState.hasPlaceholder ? Number.MAX_SAFE_INTEGER : 0;
 
 function isDynamoSkipped() {
-  if ((cleanEnvValue(process.env.STORAGE_BACKEND) || '').toLowerCase() === 'turso') {
+  if (resolveStorageBackend() === 'turso') {
     return true;
   }
   return Date.now() < dynamoUnavailableUntil;
