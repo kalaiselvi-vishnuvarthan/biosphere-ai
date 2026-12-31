@@ -81,8 +81,14 @@ export function getSafeAwsCredentials() {
 
 export function isTursoUrlConfigured(url, token) {
   const cleanUrl = cleanEnvValue(url);
+  if (!cleanUrl || isPlaceholderValue(cleanUrl)) {
+    return false;
+  }
+  if (cleanUrl.startsWith('file:') && !isProductionRuntime()) {
+    return cleanUrl.length > 5;
+  }
   const cleanToken = cleanEnvValue(token);
-  if (isPlaceholderValue(cleanUrl) || isPlaceholderValue(cleanToken)) {
+  if (isPlaceholderValue(cleanToken)) {
     return false;
   }
   return /^libsql:\/\//i.test(cleanUrl) || /^https?:\/\//i.test(cleanUrl);

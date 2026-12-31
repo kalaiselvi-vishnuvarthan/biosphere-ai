@@ -56,15 +56,57 @@ export function getShardConfig(shardNumber) {
     throw new Error(`Invalid shard number: ${shardNumber}. Expected 1 through 6.`);
   }
 
-  const url = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_URL`]);
-  const authToken = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_AUTH_TOKEN`]);
+  const dedicatedUrl = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_URL`]);
+  const dedicatedToken = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_AUTH_TOKEN`]);
+  if (isTursoUrlConfigured(dedicatedUrl, dedicatedToken)) {
+    return {
+      shardNumber: num,
+      shardName: `training-log-${num}`,
+      configured: true,
+      source: 'dedicated_shard',
+      url: dedicatedUrl,
+      authToken: dedicatedToken,
+    };
+  }
+
+  // Allow single-database Turso setup (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN)
+  const sharedUrl = cleanEnvValue(process.env.TURSO_DATABASE_URL);
+  const sharedToken = cleanEnvValue(process.env.TURSO_AUTH_TOKEN);
+  if (isTursoUrlConfigured(sharedUrl, sharedToken)) {
+    return {
+      shardNumber: num,
+      shardName: `training-log-${num}`,
+      configured: true,
+      source: 'single_turso_db',
+      url: sharedUrl,
+      authToken: sharedToken,
+    };
+  }
+
+  // When STORAGE_BACKEND=turso is explicitly enabled and only Shard 1 is configured, share Shard 1 cleanly
+  const backendMode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
+  if (backendMode === 'turso' && num !== 1) {
+    const s1Url = cleanEnvValue(process.env.TURSO_TRAINING_LOG_1_URL);
+    const s1Token = cleanEnvValue(process.env.TURSO_TRAINING_LOG_1_AUTH_TOKEN);
+    if (isTursoUrlConfigured(s1Url, s1Token)) {
+      return {
+        shardNumber: num,
+        shardName: `training-log-${num}`,
+        configured: true,
+        source: 'turso_primary_shard',
+        url: s1Url,
+        authToken: s1Token,
+      };
+    }
+  }
 
   return {
     shardNumber: num,
     shardName: `training-log-${num}`,
-    configured: isTursoUrlConfigured(url, authToken),
-    url: url || null,
-    authToken: authToken || null,
+    configured: false,
+    source: 'unconfigured',
+    url: dedicatedUrl || null,
+    authToken: dedicatedToken || null,
   };
 }
 
@@ -77,21 +119,22 @@ export function getTursoClientForShard(shardNumber) {
     throw new Error(`Invalid shard number: ${shardNumber}. Expected 1 through 6.`);
   }
 
-  if (clientPool.has(num)) {
-    return clientPool.get(num);
-  }
-
   const config = getShardConfig(num);
   if (!config.configured) {
     throw new Error(`Turso credentials for training-log-${num} (Shard ${num}) are missing from server environment.`);
   }
 
+  const poolKey = `${num}:${config.url}`;
+  if (clientPool.has(poolKey)) {
+    return clientPool.get(poolKey);
+  }
+
   const client = createClient({
     url: config.url,
-    authToken: config.authToken,
+    authToken: config.authToken || undefined,
   });
 
-  clientPool.set(num, client);
+  clientPool.set(poolKey, client);
   return client;
 }
 

@@ -3,6 +3,7 @@ import { getShardConfig, getTursoClientForShard, calculateShardNumber } from './
 import { isTursoUrlConfigured } from './envConfig.mjs';
 
 let schemaPromise = null;
+let lastSchemaKey = '';
 let tursoUnavailableUntil = 0;
 
 function getAuthTursoClient() {
@@ -25,7 +26,9 @@ function markTursoFailure(err) {
 }
 
 async function ensureAuthSchema(client) {
-  if (!schemaPromise) {
+  const currentKey = getShardConfig(1).url || '';
+  if (!schemaPromise || lastSchemaKey !== currentKey) {
+    lastSchemaKey = currentKey;
     schemaPromise = (async () => {
       await client.executeMultiple(`
         CREATE TABLE IF NOT EXISTS auth_meta (
@@ -75,6 +78,18 @@ async function ensureAuthSchema(client) {
           ip TEXT,
           created_at TEXT NOT NULL,
           expires_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS user_profiles (
+          user_id TEXT PRIMARY KEY,
+          profile_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS user_quiz_attempts (
+          user_id TEXT NOT NULL,
+          attempt_id TEXT NOT NULL,
+          attempt_json TEXT NOT NULL,
+          submitted_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, attempt_id)
         );
       `);
     })().catch((err) => {
@@ -480,5 +495,66 @@ export const tursoAuthStore = {
       markTursoFailure(err);
       return false;
     }
+  },
+
+  async getUserProfile(userId) {
+    const client = getAuthTursoClient();
+    if (!client) return undefined;
+    try {
+      await ensureAuthSchema(client);
+      const res = await client.execute({
+        sql: 'SELECT profile_json FROM user_profiles WHERE user_id = ? LIMIT 1',
+        args: [userId],
+      });
+      if (res.rows.length === 0) return null;
+      return JSON.parse(res.rows[0].profile_json);
+    } catch (err) {
+      markTursoFailure(err);
+      return undefined;
+    }
+  },
+
+  async saveUserProfile(profile) {
+    const client = getAuthTursoClient();
+    if (!client) return null;
+    try {
+      await ensureAuthSchema(client);
+      const userId = profile.userId || profile.id;
+      const item = { ...profile, userId, updatedAt: new Date().toISOString() };
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO user_profiles (user_id, profile_json, updated_at)
+              VALUES (?, ?, ?)`,
+        args: [userId, JSON.stringify(item), item.updatedAt],
+      });
+      return item;
+    } catch (err) {
+      markTursoFailure(err);
+      return null;
+    }
+  },
+
+  async recordQuizAttempt(userId, attempt) {
+    const client = getAuthTursoClient();
+    if (!client) return null;
+    try {
+      await ensureAuthSchema(client);
+      const attemptId = attempt.id || `${Date.now()}`;
+      const submittedAt = attempt.date || new Date().toISOString();
+      const attemptItem = { userId, attemptId, ...attempt, submittedAt };
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO user_quiz_attempts (user_id, attempt_id, attempt_json, submitted_at)
+              VALUES (?, ?, ?, ?)`,
+        args: [userId, attemptId, JSON.stringify(attemptItem), submittedAt],
+      });
+      return attemptItem;
+    } catch (err) {
+      markTursoFailure(err);
+      return null;
+    }
+  },
+
+  resetFailureCache() {
+    tursoUnavailableUntil = 0;
+    schemaPromise = null;
   },
 };

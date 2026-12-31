@@ -32,6 +32,9 @@ const awsCredState = getSafeAwsCredentials();
 let dynamoUnavailableUntil = awsCredState.hasPlaceholder ? Number.MAX_SAFE_INTEGER : 0;
 
 function isDynamoSkipped() {
+  if ((cleanEnvValue(process.env.STORAGE_BACKEND) || '').toLowerCase() === 'turso') {
+    return true;
+  }
   return Date.now() < dynamoUnavailableUntil;
 }
 

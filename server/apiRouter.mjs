@@ -13,7 +13,8 @@ import {
 import { OracleKnowledgeBaseContract, OracleInteractionLogsContract } from './oraclePlaceholders.mjs';
 
 import { checkAllTursoHealth } from './tursoClient.mjs';
-import { cleanEnvValue, isProductionRuntime, isTursoUrlConfigured } from './envConfig.mjs';
+import { tursoAuthStore } from './tursoAuthStore.mjs';
+import { cleanEnvValue, getSafeAwsCredentials, isProductionRuntime, isTursoUrlConfigured } from './envConfig.mjs';
 import { getSession } from './authDynamo.mjs';
 import { extractSessionId } from './authRouter.mjs';
 
@@ -144,8 +145,15 @@ async function verifyOptionalSessionOwnership(req, targetUserId) {
   }
 }
 
+function shouldPreferTurso() {
+  const mode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
+  if (mode === 'turso') return true;
+  if (mode === 'dynamodb') return false;
+  return !getSafeAwsCredentials().configured && tursoAuthStore.isConfigured();
+}
+
 /**
- * Get user profile
+ * Get user profile (DynamoDB primary with automatic Turso fallback)
  */
 apiRouter.get('/user/profile/:userId', async (req, res) => {
   const { userId } = req.params;
@@ -154,8 +162,22 @@ apiRouter.get('/user/profile/:userId', async (req, res) => {
     return res.status(authCheck.status).json({ success: false, error: authCheck.error });
   }
   try {
-    const profile = await getDynamoUserProfile(userId);
-    res.json({ success: true, profile });
+    if (!shouldPreferTurso()) {
+      try {
+        const profile = await getDynamoUserProfile(userId);
+        return res.json({ success: true, storage: 'dynamodb', profile });
+      } catch (dynamoErr) {
+        if (!tursoAuthStore.isConfigured()) throw dynamoErr;
+      }
+    }
+    const tursoProfile = await tursoAuthStore.getUserProfile(userId);
+    if (tursoProfile !== undefined) {
+      return res.json({ success: true, storage: 'turso', profile: tursoProfile });
+    }
+    return res.status(503).json({
+      success: false,
+      error: 'Neither AWS DynamoDB nor Turso is available for user profile storage.',
+    });
   } catch (err) {
     res.status(503).json({
       success: false,
@@ -166,7 +188,7 @@ apiRouter.get('/user/profile/:userId', async (req, res) => {
 });
 
 /**
- * Save user profile
+ * Save user profile (DynamoDB primary with automatic Turso fallback)
  */
 apiRouter.post('/user/profile', async (req, res) => {
   const profile = req.body;
@@ -185,8 +207,22 @@ apiRouter.post('/user/profile', async (req, res) => {
   };
 
   try {
-    const saved = await saveDynamoUserProfile(itemToSave);
-    res.json({ success: true, profile: saved });
+    if (!shouldPreferTurso()) {
+      try {
+        const saved = await saveDynamoUserProfile(itemToSave);
+        return res.json({ success: true, storage: 'dynamodb', profile: saved });
+      } catch (dynamoErr) {
+        if (!tursoAuthStore.isConfigured()) throw dynamoErr;
+      }
+    }
+    const tursoSaved = await tursoAuthStore.saveUserProfile(itemToSave);
+    if (tursoSaved) {
+      return res.json({ success: true, storage: 'turso', profile: tursoSaved });
+    }
+    return res.status(503).json({
+      success: false,
+      error: 'Neither AWS DynamoDB nor Turso is available to save user profile.',
+    });
   } catch (err) {
     res.status(503).json({
       success: false,
@@ -197,7 +233,7 @@ apiRouter.post('/user/profile', async (req, res) => {
 });
 
 /**
- * Record quiz attempt
+ * Record quiz attempt (DynamoDB primary with automatic Turso fallback)
  */
 apiRouter.post('/user/quiz-attempt', async (req, res) => {
   const { userId, attempt } = req.body;
@@ -210,8 +246,22 @@ apiRouter.post('/user/quiz-attempt', async (req, res) => {
   }
 
   try {
-    const recorded = await recordDynamoQuizAttempt(userId, attempt);
-    res.json({ success: true, attempt: recorded });
+    if (!shouldPreferTurso()) {
+      try {
+        const recorded = await recordDynamoQuizAttempt(userId, attempt);
+        return res.json({ success: true, storage: 'dynamodb', attempt: recorded });
+      } catch (dynamoErr) {
+        if (!tursoAuthStore.isConfigured()) throw dynamoErr;
+      }
+    }
+    const tursoRecorded = await tursoAuthStore.recordQuizAttempt(userId, attempt);
+    if (tursoRecorded) {
+      return res.json({ success: true, storage: 'turso', attempt: tursoRecorded });
+    }
+    return res.status(503).json({
+      success: false,
+      error: 'Neither AWS DynamoDB nor Turso is available to record quiz attempt.',
+    });
   } catch (err) {
     res.status(503).json({
       success: false,

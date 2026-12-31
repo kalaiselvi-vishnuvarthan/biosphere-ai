@@ -292,6 +292,119 @@ async function run() {
         assert.equal(meAfterData.authenticated, false);
       });
 
+      await test('Turso-only mode (TURSO_DATABASE_URL + STORAGE_BACKEND=turso) persists Auth, Profiles, Quizzes, and Chat via libSQL', () => {
+        const tempDbPath = path.join(ROOT_DIR, `turso-e2e-${Date.now()}.db`).replace(/\\/g, '/');
+        const dbUrl = `file:${tempDbPath}`;
+        const childScript = `
+          import assert from 'node:assert/strict';
+          import { app } from './server/app.mjs';
+          import { runAllTursoMigrations } from './server/tursoClient.mjs';
+          import { tursoAuthStore } from './server/tursoAuthStore.mjs';
+
+          await runAllTursoMigrations();
+          const server = await new Promise((resolve) => {
+            const s = app.listen(0, () => resolve(s));
+          });
+          const { port } = server.address();
+          const base = 'http://127.0.0.1:' + port;
+          try {
+            const statusRes = await fetch(base + '/api/auth/status');
+            const statusJson = await statusRes.json();
+            assert.equal(statusJson.persistenceMode, 'TURSO_FALLBACK');
+            assert.equal(statusJson.persistentCrossContainer, true);
+
+            const email = 'turso_only@gmail.com';
+            const pw = 'TursoPass123';
+            const regRes = await fetch(base + '/api/auth/register/request-code', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ fullName: 'Turso Scholar', email, password: pw, confirmPassword: pw }),
+            });
+            assert.equal(regRes.status, 200);
+            const regData = await regRes.json();
+            const otpRec = await tursoAuthStore.getVerificationCode('register:' + email);
+            assert.ok(otpRec);
+
+            // Verify with OTP via tursoAuthStore + verify-code endpoint check using localStore devCode
+            const { localStore } = await import('./server/localAuthStore.mjs');
+            const devCode = localStore.getVerificationCode('register:' + email)?.devCode;
+            const verRes = await fetch(base + '/api/auth/register/verify-code', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ email, code: devCode, otpToken: regData.otpToken }),
+            });
+            assert.equal(verRes.status, 200);
+            const verJson = await verRes.json();
+            const token = verJson.sessionToken;
+            const userId = verJson.user.userId;
+            assert.ok(token && userId);
+
+            // Profile & Quiz Persistence in Turso
+            const saveProfRes = await fetch(base + '/api/user/profile', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ userId, completedLessons: ['nephron-unit'], streakDays: 3 }),
+            });
+            assert.equal(saveProfRes.status, 200);
+            const saveProfJson = await saveProfRes.json();
+            assert.equal(saveProfJson.storage, 'turso');
+
+            const getProfRes = await fetch(base + '/api/user/profile/' + userId, {
+              headers: { Authorization: 'Bearer ' + token },
+            });
+            const getProfJson = await getProfRes.json();
+            assert.equal(getProfJson.storage, 'turso');
+            assert.deepEqual(getProfJson.profile.completedLessons, ['nephron-unit']);
+
+            const quizRes = await fetch(base + '/api/user/quiz-attempt', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ userId, attempt: { id: 'q1', score: 9, totalQuestions: 10 } }),
+            });
+            assert.equal(quizRes.status, 200);
+            const quizJson = await quizRes.json();
+            assert.equal(quizJson.storage, 'turso');
+
+            // Chat History Persistence in Turso
+            const convRes = await fetch(base + '/api/chat/conversations', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({ title: 'Renal Filtration', initialMessage: { role: 'user', content: 'Explain GFR' } }),
+            });
+            assert.equal(convRes.status, 201);
+            const convJson = await convRes.json();
+            const convId = convJson.conversation.conversationId;
+
+            const listRes = await fetch(base + '/api/chat/conversations', {
+              headers: { Authorization: 'Bearer ' + token },
+            });
+            const listJson = await listRes.json();
+            assert.equal(listJson.conversations.length, 1);
+            assert.equal(listJson.conversations[0].conversationId, convId);
+            console.log('TURSO_E2E_OK');
+          } finally {
+            server.close();
+          }
+        `;
+        try {
+          const out = execFileSync(process.execPath, ['--input-type=module', '-e', childScript], {
+            cwd: ROOT_DIR,
+            env: {
+              ...process.env,
+              STORAGE_BACKEND: 'turso',
+              TURSO_DATABASE_URL: dbUrl,
+              TURSO_AUTH_TOKEN: 'local_libsql_test_token',
+            },
+            encoding: 'utf8',
+          });
+          assert.match(out, /TURSO_E2E_OK/);
+        } finally {
+          for (const suffix of ['', '-wal', '-shm']) {
+            if (fs.existsSync(tempDbPath + suffix)) fs.unlinkSync(tempDbPath + suffix);
+          }
+        }
+      });
+
       await test('Vercel handler /api/index.mjs reconstructs __path query correctly', async () => {
         let resolvedUrl = '';
         await new Promise((resolve) => {
