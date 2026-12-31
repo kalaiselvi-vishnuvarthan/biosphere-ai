@@ -6,3 +6,5 @@ dist/
 backup/
 scratch/
 server/data/authStore.json
+.vercel
+!.env.example

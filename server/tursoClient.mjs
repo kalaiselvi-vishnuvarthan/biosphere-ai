@@ -17,6 +17,7 @@ import dns from 'dns';
 try { dns.setDefaultResultOrder('ipv4first'); } catch (e) {}
 import { createClient } from '@libsql/client';
 import dotenv from 'dotenv';
+import { cleanEnvValue, isTursoUrlConfigured, resolveStorageBackend } from './envConfig.mjs';
 dotenv.config();
 
 export const TOTAL_SHARDS = 6;
@@ -55,15 +56,56 @@ export function getShardConfig(shardNumber) {
     throw new Error(`Invalid shard number: ${shardNumber}. Expected 1 through 6.`);
   }
 
-  const url = process.env[`TURSO_TRAINING_LOG_${num}_URL`];
-  const authToken = process.env[`TURSO_TRAINING_LOG_${num}_AUTH_TOKEN`];
+  const dedicatedUrl = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_URL`]);
+  const dedicatedToken = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_AUTH_TOKEN`]);
+  if (isTursoUrlConfigured(dedicatedUrl, dedicatedToken)) {
+    return {
+      shardNumber: num,
+      shardName: `training-log-${num}`,
+      configured: true,
+      source: 'dedicated_shard',
+      url: dedicatedUrl,
+      authToken: dedicatedToken,
+    };
+  }
+
+  // Allow single-database Turso setup (TURSO_DATABASE_URL + TURSO_AUTH_TOKEN)
+  const sharedUrl = cleanEnvValue(process.env.TURSO_DATABASE_URL);
+  const sharedToken = cleanEnvValue(process.env.TURSO_AUTH_TOKEN);
+  if (isTursoUrlConfigured(sharedUrl, sharedToken)) {
+    return {
+      shardNumber: num,
+      shardName: `training-log-${num}`,
+      configured: true,
+      source: 'single_turso_db',
+      url: sharedUrl,
+      authToken: sharedToken,
+    };
+  }
+
+  // When Turso is the active backend and only Shard 1 is configured, share Shard 1 cleanly
+  if (resolveStorageBackend() === 'turso' && num !== 1) {
+    const s1Url = cleanEnvValue(process.env.TURSO_TRAINING_LOG_1_URL);
+    const s1Token = cleanEnvValue(process.env.TURSO_TRAINING_LOG_1_AUTH_TOKEN);
+    if (isTursoUrlConfigured(s1Url, s1Token)) {
+      return {
+        shardNumber: num,
+        shardName: `training-log-${num}`,
+        configured: true,
+        source: 'turso_primary_shard',
+        url: s1Url,
+        authToken: s1Token,
+      };
+    }
+  }
 
   return {
     shardNumber: num,
     shardName: `training-log-${num}`,
-    configured: Boolean(url && authToken),
-    url: url || null,
-    authToken: authToken || null,
+    configured: false,
+    source: 'unconfigured',
+    url: dedicatedUrl || null,
+    authToken: dedicatedToken || null,
   };
 }
 
@@ -76,21 +118,22 @@ export function getTursoClientForShard(shardNumber) {
     throw new Error(`Invalid shard number: ${shardNumber}. Expected 1 through 6.`);
   }
 
-  if (clientPool.has(num)) {
-    return clientPool.get(num);
-  }
-
   const config = getShardConfig(num);
   if (!config.configured) {
     throw new Error(`Turso credentials for training-log-${num} (Shard ${num}) are missing from server environment.`);
   }
 
+  const poolKey = `${num}:${config.url}`;
+  if (clientPool.has(poolKey)) {
+    return clientPool.get(poolKey);
+  }
+
   const client = createClient({
     url: config.url,
-    authToken: config.authToken,
+    authToken: config.authToken || undefined,
   });
 
-  clientPool.set(num, client);
+  clientPool.set(poolKey, client);
   return client;
 }
 
@@ -111,7 +154,7 @@ export async function getChatDatabaseForUser(userOrIdentity, operationType = 'ch
 
   let user = typeof userOrIdentity === 'object' ? userOrIdentity : null;
   if (!user && typeof userOrIdentity === 'string') {
-    const { findUserById } = await import('./authDynamo.mjs');
+    const { findUserById } = await import('./authService.mjs');
     user = await findUserById(userOrIdentity);
     if (!user) {
       throw new Error(`User "${userOrIdentity}" not found in authoritative account store.`);
@@ -286,6 +329,11 @@ export async function runMigrationsForShard(shardNumber) {
 export async function runAllTursoMigrations() {
   const summary = {};
   for (const s of SHARD_NUMBERS) {
+    const config = getShardConfig(s);
+    if (!config.configured) {
+      summary[`shard_${s}`] = { success: false, skipped: true, error: 'NOT_CONFIGURED' };
+      continue;
+    }
     try {
       const res = await runMigrationsForShard(s);
       summary[`shard_${s}`] = { success: true, migrations: res };
@@ -314,7 +362,8 @@ export async function checkAllTursoHealth() {
         shardNumber: s,
         databaseName: `training-log-${s}`,
         connected: false,
-        error: 'Missing environment configuration in .env',
+        status: 'NOT_CONFIGURED',
+        error: 'Turso URL or auth token is missing or contains a placeholder value.',
       };
       health.allConnected = false;
       continue;

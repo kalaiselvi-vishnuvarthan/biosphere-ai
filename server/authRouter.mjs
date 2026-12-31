@@ -21,30 +21,55 @@ import {
   revokeAllUserSessions,
   generateSessionId,
   checkRateLimit,
-  checkDynamoHealth,
+  peekRateLimit,
+  clearRateLimit,
+  checkTursoAuthHealth,
+  isHmacConfigured,
   markVerificationCodeVerified,
   signStatelessOtpToken,
   verifyStatelessOtpToken,
-} from './authDynamo.mjs';
+  verifyMailRelaySignature,
+} from './authService.mjs';
 import { tursoAuthStore } from './tursoAuthStore.mjs';
-import { sendVerificationEmail, verifyMailConnection, isGmailConfigured } from './mailer.mjs';
+import {
+  sendVerificationEmail,
+  sendViaDirectSmtp,
+  verifyMailConnection,
+  isGmailConfigured,
+} from './mailer.mjs';
+import { isProductionRuntime } from './envConfig.mjs';
 
 export const authRouter = express.Router();
 
 const COOKIE_NAME = 'biosphere_session';
-const COOKIE_OPTIONS = {
-  httpOnly: true,
-  secure: process.env.NODE_ENV === 'production',
-  sameSite: 'lax',
-  maxAge: 7 * 24 * 60 * 60 * 1000, // 7 days
-  path: '/',
-};
+
+function getCookieOptions(req, maxAgeMs = 7 * 24 * 60 * 60 * 1000) {
+  const isHttps = Boolean(
+    req?.secure ||
+      req?.headers?.['x-forwarded-proto'] === 'https' ||
+      isProductionRuntime()
+  );
+  const crossSite = process.env.CROSS_SITE_COOKIES === 'true';
+  return {
+    httpOnly: true,
+    secure: crossSite ? true : isHttps,
+    sameSite: crossSite ? 'none' : 'lax',
+    maxAge: maxAgeMs,
+    path: '/',
+  };
+}
+
+function getClearCookieOptions(req) {
+  const opts = getCookieOptions(req);
+  delete opts.maxAge;
+  return opts;
+}
 
 /**
  * Extract session ID from Authorization Bearer header (explicit client token)
  * or fallback to HttpOnly cookie
  */
-function extractSessionId(req) {
+export function extractSessionId(req) {
   const authHeader = req.headers.authorization;
   if (authHeader && authHeader.startsWith('Bearer ')) {
     const token = authHeader.substring(7).trim();
@@ -60,21 +85,35 @@ function extractSessionId(req) {
  * GET /api/auth/status
  * Real health & connectivity status of DynamoDB and Gmail SMTP
  */
-authRouter.get('/status', async (req, res) => {
+authRouter.get('/status', async (_req, res) => {
   try {
-    const mailCheck = await verifyMailConnection();
-    const dynamoCheck = await checkDynamoHealth();
+    const [mailCheck, tursoCheck] = await Promise.all([
+      verifyMailConnection(),
+      checkTursoAuthHealth(),
+    ]);
+
+    const persistentCrossContainer = Boolean(tursoCheck.connected || tursoAuthStore.isConfigured());
 
     res.json({
       success: true,
-      authMode: 'DYNAMODB_TURSO_AND_GMAIL',
-      dynamoDb: dynamoCheck,
+      authMode: 'TURSO_AND_GMAIL',
+      hmacConfigured: isHmacConfigured(),
+      persistenceMode: tursoAuthStore.isConfigured()
+        ? 'TURSO_PRIMARY'
+        : isProductionRuntime()
+          ? 'DEGRADED_EPHEMERAL'
+          : 'LOCAL_FILE_STORE',
+      persistentCrossContainer,
       tursoAuth: {
         configured: tursoAuthStore.isConfigured(),
+        connected: tursoCheck.connected,
+        readWriteTest: tursoCheck.readWriteTest,
         persistentCrossContainer: tursoAuthStore.isConfigured(),
+        error: tursoCheck.error || null,
       },
       gmail: {
         configured: isGmailConfigured(),
+        transport: mailCheck.transport || 'unconfigured',
         status: mailCheck.status,
         sender: mailCheck.sender || null,
         message: mailCheck.message || mailCheck.error,
@@ -82,6 +121,31 @@ authRouter.get('/status', async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+/**
+ * POST /api/auth/internal-mail-relay
+ * Signed HTTPS endpoint (Port 443) enabling a Render Free backend to relay OTP emails
+ * through Vercel Serverless Functions using standard Gmail SMTP credentials.
+ */
+authRouter.post('/internal-mail-relay', async (req, res) => {
+  const sig = req.headers['x-biosphere-mail-signature'];
+  const payloadStr = JSON.stringify(req.body || {});
+  if (!verifyMailRelaySignature(payloadStr, sig)) {
+    return res.status(401).json({ success: false, error: 'Unauthorized mail relay request.' });
+  }
+
+  const { toEmail, recipientName, code, type, ts } = req.body || {};
+  if (!toEmail || !code || Math.abs(Date.now() - Number(ts || 0)) > 120000) {
+    return res.status(400).json({ success: false, error: 'Invalid or expired relay payload.' });
+  }
+
+  try {
+    const result = await sendViaDirectSmtp({ toEmail, recipientName, code, type });
+    return res.json(result);
+  } catch (err) {
+    return res.status(503).json({ success: false, error: err.message });
   }
 });
 
@@ -99,7 +163,7 @@ authRouter.post('/check-username', (req, res) => {
 authRouter.post('/register/request-code', async (req, res) => {
   const clientIp = req.ip || req.headers['x-forwarded-for'] || 'unknown';
   const rateKey = `reg_req:${clientIp}`;
-  const rate = checkRateLimit(rateKey, 6, 60000); // 6 attempts per minute
+  const rate = await checkRateLimit(rateKey, 6, 60000); // 6 attempts per minute
   if (!rate.allowed) {
     return res.status(429).json({
       success: false,
@@ -132,7 +196,7 @@ authRouter.post('/register/request-code', async (req, res) => {
   }
 
   try {
-    // 1. Check email availability in DynamoDB
+    // 1. Check email availability in Turso
     const emailAvail = await isEmailAvailable(normalizedEmail);
     if (!emailAvail) {
       return res.status(409).json({
@@ -141,11 +205,21 @@ authRouter.post('/register/request-code', async (req, res) => {
       });
     }
 
+    // 1b. Enforce 60s per-email resend cooldown on repeated registration code requests
+    const existingPending = await getVerificationCodeRecord(normalizedEmail, 'register');
+    if (existingPending && Date.now() < existingPending.resendCooldownUntil && Date.now() < existingPending.expiresAt) {
+      const remainingSec = Math.max(1, Math.ceil((existingPending.resendCooldownUntil - Date.now()) / 1000));
+      return res.status(429).json({
+        success: false,
+        error: `Please wait ${remainingSec} seconds before requesting another verification code.`,
+      });
+    }
+
     // 2. Generate cryptographically secure 6-digit numeric OTP and hash password if provided
     const code = generateVerificationCode();
     const passwordHash = (password && password.length >= 8) ? await hashPassword(password) : null;
 
-    // 3. Store verification record in DynamoDB -> Turso -> local store
+    // 3. Store hashed verification record in Turso (+ local dev fallback)
     const storedRecord = await storeVerificationCode({
       email: normalizedEmail,
       type: 'register',
@@ -173,9 +247,11 @@ authRouter.post('/register/request-code', async (req, res) => {
         ? `A 6-digit verification code has been dispatched. (Console Dev Mode: Check your server terminal for your code, or set GMAIL_USER in .env for inbox delivery).`
         : `A 6-digit verification code has been dispatched to ${email.trim()} via Gmail. Please check your inbox and spam folder.`;
 
-      console.log(`\n======================================================`);
-      console.log(`[BioSphere AI Auth] 🔑 REGISTER OTP for ${email.trim()}: [ ${code} ]`);
-      console.log(`======================================================\n`);
+      if (mailRes.devFallback && !isProductionRuntime()) {
+        console.log(`\n======================================================`);
+        console.log(`[BioSphere AI Auth] REGISTER OTP (DEV) for ${email.trim()}: [ ${code} ]`);
+        console.log(`======================================================\n`);
+      }
 
       res.json({
         success: true,
@@ -194,8 +270,9 @@ authRouter.post('/register/request-code', async (req, res) => {
     }
   } catch (err) {
     console.error(`[BioSphere AI Auth] Registration request error:`, err.message);
-    res.status(500).json({
+    res.status(err.statusCode || 500).json({
       success: false,
+      ...(err.code ? { errorCode: err.code } : {}),
       error: err.message || 'Database error during registration request.',
     });
   }
@@ -360,7 +437,7 @@ authRouter.post('/register/verify-code', async (req, res) => {
         ip: req.ip || '',
       });
       sessionToken = session.sessionId;
-      res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+      res.cookie(COOKIE_NAME, session.sessionId, getCookieOptions(req));
     } catch (sErr) {
       console.warn('[BioSphere AI Auth] Session creation warning during verify:', sErr.message);
     }
@@ -383,8 +460,10 @@ authRouter.post('/register/verify-code', async (req, res) => {
     });
   } catch (err) {
     console.error(`[BioSphere AI Auth] Error verifying code:`, err.message);
-    res.status(409).json({
+    const status = err.statusCode || (err.message?.includes('already been registered') ? 409 : 500);
+    res.status(status).json({
       success: false,
+      ...(err.code ? { errorCode: err.code } : {}),
       error: err.message || 'Failed to complete registration.',
     });
   }
@@ -443,9 +522,11 @@ authRouter.post('/resend-code', async (req, res) => {
       ? 'A fresh verification OTP has been dispatched to your server console.'
       : 'A fresh verification OTP has been sent to your email.';
 
-    console.log(`\n======================================================`);
-    console.log(`[BioSphere AI Auth] 🔑 RESENT ${type.toUpperCase()} OTP for ${normEmail}: [ ${newCode} ]`);
-    console.log(`======================================================\n`);
+    if (mailRes.devFallback && !isProductionRuntime()) {
+      console.log(`\n======================================================`);
+      console.log(`[BioSphere AI Auth] RESENT ${type.toUpperCase()} OTP (DEV) for ${normEmail}: [ ${newCode} ]`);
+      console.log(`======================================================\n`);
+    }
 
     res.json({
       success: true,
@@ -454,8 +535,9 @@ authRouter.post('/resend-code', async (req, res) => {
     });
   } catch (err) {
     console.error(`[BioSphere AI Auth] Resend OTP error for ${normEmail}:`, err.message);
-    res.status(503).json({
+    res.status(err.statusCode || 503).json({
       success: false,
+      ...(err.code ? { errorCode: err.code } : {}),
       error: err.message || 'Failed to resend verification OTP.',
     });
   }
@@ -474,17 +556,18 @@ authRouter.post('/login', async (req, res) => {
 
   const normEmail = normalizeEmail(email);
   const rateKey = `login_fail:${normEmail}`;
-  const rate = checkRateLimit(rateKey, 5, 300000); // 5 attempts per 5 mins
-  if (!rate.allowed) {
+  const rateCheck = await peekRateLimit(rateKey, 5); // 5 failed attempts per 5 mins
+  if (!rateCheck.allowed) {
     return res.status(429).json({
       success: false,
-      error: `Account temporarily locked due to repeated failed attempts. Please try again in ${rate.retryAfterSeconds} seconds or reset your password.`,
+      error: `Account temporarily locked due to repeated failed attempts. Please try again in ${rateCheck.retryAfterSeconds} seconds or reset your password.`,
     });
   }
 
   try {
     const user = await findUserByIdentifier(normEmail);
     if (!user || user.status !== 'active') {
+      await checkRateLimit(rateKey, 5, 300000);
       // Check if registration is pending verification
       const pendingCode = await getVerificationCodeRecord(normEmail, 'register');
       if (pendingCode) {
@@ -513,8 +596,12 @@ authRouter.post('/login', async (req, res) => {
 
     const passwordValid = await comparePassword(password, user.passwordHash);
     if (!passwordValid) {
+      await checkRateLimit(rateKey, 5, 300000);
       return res.status(401).json({ success: false, error: 'Invalid email or password.' });
     }
+
+    // Reset failed login counter on successful authentication
+    await clearRateLimit(rateKey);
 
     // Login successful: create session in DynamoDB
     const session = await createSession({
@@ -524,7 +611,7 @@ authRouter.post('/login', async (req, res) => {
       ip: req.ip || '',
     });
 
-    res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+    res.cookie(COOKIE_NAME, session.sessionId, getCookieOptions(req));
 
     res.json({
       success: true,
@@ -570,10 +657,7 @@ authRouter.post('/guest', async (req, res) => {
     sessionId = `guest_ephemeral_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
   }
 
-  res.cookie(COOKIE_NAME, sessionId, {
-    ...COOKIE_OPTIONS,
-    maxAge: 24 * 60 * 60 * 1000,
-  });
+  res.cookie(COOKIE_NAME, sessionId, getCookieOptions(req, 24 * 60 * 60 * 1000));
 
   res.json({
     success: true,
@@ -603,7 +687,7 @@ authRouter.post('/forgot-password/request-code', async (req, res) => {
 
   const normEmail = normalizeEmail(email);
   const rateKey = `reset_req:${normEmail}`;
-  const rate = checkRateLimit(rateKey, 3, 300000); // 3 requests per 5 mins
+  const rate = await checkRateLimit(rateKey, 3, 300000); // 3 requests per 5 mins
   if (!rate.allowed) {
     return res.status(429).json({
       success: false,
@@ -612,6 +696,15 @@ authRouter.post('/forgot-password/request-code', async (req, res) => {
   }
 
   try {
+    const existingPendingReset = await getVerificationCodeRecord(normEmail, 'password_reset');
+    if (existingPendingReset && Date.now() < existingPendingReset.resendCooldownUntil && Date.now() < existingPendingReset.expiresAt) {
+      const remainingSec = Math.max(1, Math.ceil((existingPendingReset.resendCooldownUntil - Date.now()) / 1000));
+      return res.status(429).json({
+        success: false,
+        error: `Please wait ${remainingSec} seconds before requesting another password reset code.`,
+      });
+    }
+
     const user = await findUserByIdentifier(normEmail);
 
     // Generic response avoids email enumeration
@@ -628,15 +721,17 @@ authRouter.post('/forgot-password/request-code', async (req, res) => {
       resetOtpToken = signStatelessOtpToken(storedResetRecord);
 
       try {
-        await sendVerificationEmail({
+        const mailRes = await sendVerificationEmail({
           toEmail: user.email,
           recipientName: user.fullName,
           code,
           type: 'password_reset',
         });
-        console.log(`\n======================================================`);
-        console.log(`[BioSphere AI Auth] 🔑 RESET PASSWORD OTP for ${normEmail}: [ ${code} ]`);
-        console.log(`======================================================\n`);
+        if (mailRes.devFallback && !isProductionRuntime()) {
+          console.log(`\n======================================================`);
+          console.log(`[BioSphere AI Auth] RESET PASSWORD OTP (DEV) for ${normEmail}: [ ${code} ]`);
+          console.log(`======================================================\n`);
+        }
       } catch (err) {
         await invalidateVerificationCode(normEmail, 'password_reset');
         console.error(`[BioSphere AI Auth] Password reset OTP delivery error for ${normEmail}:`, err.message);
@@ -756,6 +851,14 @@ authRouter.post('/forgot-password/verify-and-reset', async (req, res) => {
       return res.status(400).json({ success: false, error: 'Verification code has expired.' });
     }
 
+    if (record.attempts >= record.maxAttempts) {
+      await invalidateVerificationCode(normEmail, 'password_reset');
+      return res.status(429).json({
+        success: false,
+        error: 'Too many incorrect attempts. For security, please request a new verification code.',
+      });
+    }
+
     const isAlreadyVerified = record.isVerified === true;
     if (!isAlreadyVerified) {
       if (!code) {
@@ -818,7 +921,7 @@ authRouter.get('/me', async (req, res) => {
   try {
     const session = await getSession(sessionId);
     if (!session) {
-      res.clearCookie(COOKIE_NAME);
+      res.clearCookie(COOKIE_NAME, getClearCookieOptions(req));
       return res.json({ authenticated: false, user: null });
     }
 
@@ -839,12 +942,12 @@ authRouter.get('/me', async (req, res) => {
     const user = await findUserById(session.userId);
     if (!user || user.status !== 'active') {
       await deleteSession(sessionId);
-      res.clearCookie(COOKIE_NAME);
+      res.clearCookie(COOKIE_NAME, getClearCookieOptions(req));
       return res.json({ authenticated: false, user: null });
     }
 
     // Synchronize browser cookie to match currently active session
-    res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+    res.cookie(COOKIE_NAME, session.sessionId, getCookieOptions(req));
 
     res.json({
       authenticated: true,
@@ -869,48 +972,47 @@ authRouter.get('/me', async (req, res) => {
 
 /**
  * POST /api/auth/switch-account
- * Switch active session between previously saved or logged-in accounts
+ * Switch active session strictly by verifying an existing saved sessionToken
  */
 authRouter.post('/switch-account', async (req, res) => {
-  const { sessionToken, email } = req.body;
-  if (!sessionToken && !email) {
-    return res.status(400).json({ success: false, error: 'Session token or email is required to switch account.' });
+  const { sessionToken, email } = req.body || {};
+  if (!sessionToken) {
+    return res.status(401).json({
+      success: false,
+      requireLogin: true,
+      error: 'A valid saved session token is required to switch accounts. Please log in with your password.',
+    });
   }
 
   try {
-    let session = null;
-    if (sessionToken) {
-      session = await getSession(sessionToken);
-    }
-
-    let user = null;
-    if (session) {
-      user = await findUserById(session.userId);
-    }
-
-    if (!user && email) {
-      const normEmail = normalizeEmail(email);
-      user = await findUserByIdentifier(normEmail);
-      if (user && user.status === 'active') {
-        session = await createSession({
-          userId: user.userId,
-          isGuest: false,
-          userAgent: req.headers['user-agent'] || '',
-          ip: req.ip || '',
-        });
-      }
-    }
-
-    if (!user || !session || user.status !== 'active') {
+    const session = await getSession(sessionToken);
+    if (!session || session.isGuest) {
       return res.status(401).json({
         success: false,
         requireLogin: true,
-        error: 'Session expired or not found. Please log in with your password.',
+        error: 'Saved session expired or invalid. Please log in with your password.',
+      });
+    }
+
+    const user = await findUserById(session.userId);
+    if (!user || user.status !== 'active') {
+      return res.status(401).json({
+        success: false,
+        requireLogin: true,
+        error: 'Account session expired or not found. Please log in with your password.',
+      });
+    }
+
+    if (email && normalizeEmail(email) !== normalizeEmail(user.email)) {
+      return res.status(403).json({
+        success: false,
+        requireLogin: true,
+        error: 'Session token does not match requested account.',
       });
     }
 
     // Set active session cookie
-    res.cookie(COOKIE_NAME, session.sessionId, COOKIE_OPTIONS);
+    res.cookie(COOKIE_NAME, session.sessionId, getCookieOptions(req));
 
     return res.json({
       success: true,
@@ -923,6 +1025,8 @@ authRouter.post('/switch-account', async (req, res) => {
         streakDays: user.streakDays || 1,
         roles: user.roles || ['student'],
         preferences: user.preferences,
+        registrationSequence: user.registrationSequence,
+        shardNumber: user.shardNumber,
         isGuest: false,
       },
     });
@@ -945,6 +1049,6 @@ authRouter.post('/logout', async (req, res) => {
       // Ignore errors on logout
     }
   }
-  res.clearCookie(COOKIE_NAME);
+  res.clearCookie(COOKIE_NAME, getClearCookieOptions(req));
   res.json({ success: true, message: 'Logged out successfully.' });
 });

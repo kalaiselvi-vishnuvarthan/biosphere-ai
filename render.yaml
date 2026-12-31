@@ -1,0 +1,50 @@
+services:
+  - type: web
+    name: biosphere-ai-api
+    runtime: node
+    plan: free
+    buildCommand: npm ci
+    startCommand: node server/server.mjs
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: RENDER
+        value: "true"
+      - key: STORAGE_BACKEND
+        value: turso
+      - key: CROSS_SITE_COOKIES
+        value: "true"
+      - key: ALLOWED_ORIGINS
+        value: https://biosphere-ai-rust.vercel.app
+      - key: TURSO_DATABASE_URL
+        sync: false
+      - key: TURSO_AUTH_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: GEMINI_FALLBACK_MODEL
+        value: gemini-3.8-flash
+      - key: GEMINI_FALLBACK_MODELS
+        value: gemini-3.7-flash,gemini-3.5-flash,gemini-flash-latest
+      - key: GEMINI_REQUEST_TIMEOUT_MS
+        value: "25000"
+      - key: AUTH_HMAC_SECRET
+        generateValue: true
+      - key: GMAIL_USER
+        sync: false
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_ID
+        sync: false
+      - key: GMAIL_OAUTH_CLIENT_SECRET
+        sync: false
+      - key: GMAIL_OAUTH_REFRESH_TOKEN
+        sync: false
+      - key: MAIL_RELAY_URL
+        value: https://biosphere-ai-rust.vercel.app/api/auth/internal-mail-relay
+      - key: MAIL_RELAY_SECRET
+        sync: false

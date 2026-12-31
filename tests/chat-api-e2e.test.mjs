@@ -22,7 +22,7 @@ import { authRouter } from '../server/authRouter.mjs';
 import { chatRouter } from '../server/chatRouter.mjs';
 import { apiRouter } from '../server/apiRouter.mjs';
 import { localStore } from '../server/localAuthStore.mjs';
-import { hashPassword } from '../server/authDynamo.mjs';
+import { hashPassword } from '../server/authService.mjs';
 
 let server;
 let port = 3456;

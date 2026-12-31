@@ -6,8 +6,8 @@
  */
 
 import express from 'express';
-import { getSession, findUserById } from './authDynamo.mjs';
-import { checkAllTursoHealth, getChatDatabaseForUser, SHARD_NUMBERS } from './tursoClient.mjs';
+import { getSession, findUserById } from './authService.mjs';
+import { checkAllTursoHealth, getChatDatabaseForUser } from './tursoClient.mjs';
 import {
   listConversations,
   getConversationWithMessages,
@@ -120,6 +120,7 @@ async function requireAuth(req, res, next) {
       shardNumber: db.shardNumber,
       shardName: db.shardName,
       registrationSequence: user.registrationSequence,
+      storageBackend: 'turso',
       user,
     };
 

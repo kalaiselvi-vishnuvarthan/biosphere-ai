@@ -1,19 +1,15 @@
 import crypto from 'crypto';
 import { getShardConfig, getTursoClientForShard, calculateShardNumber } from './tursoClient.mjs';
+import { isTursoUrlConfigured } from './envConfig.mjs';
 
 let schemaPromise = null;
+let lastSchemaKey = '';
 let tursoUnavailableUntil = 0;
-
-function isPlaceholderUrl(url) {
-  if (!url || typeof url !== 'string') return true;
-  const trimmed = url.trim().toLowerCase();
-  return !trimmed || trimmed.includes('-example.') || trimmed.startsWith('your_');
-}
 
 function getAuthTursoClient() {
   if (Date.now() < tursoUnavailableUntil) return null;
   const cfg = getShardConfig(1);
-  if (!cfg.configured || isPlaceholderUrl(cfg.url) || !cfg.authToken || cfg.authToken.startsWith('your_')) {
+  if (!cfg.configured || !isTursoUrlConfigured(cfg.url, cfg.authToken)) {
     return null;
   }
   try {
@@ -30,7 +26,9 @@ function markTursoFailure(err) {
 }
 
 async function ensureAuthSchema(client) {
-  if (!schemaPromise) {
+  const currentKey = getShardConfig(1).url || '';
+  if (!schemaPromise || lastSchemaKey !== currentKey) {
+    lastSchemaKey = currentKey;
     schemaPromise = (async () => {
       await client.executeMultiple(`
         CREATE TABLE IF NOT EXISTS auth_meta (
@@ -81,6 +79,38 @@ async function ensureAuthSchema(client) {
           created_at TEXT NOT NULL,
           expires_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS user_profiles (
+          user_id TEXT PRIMARY KEY,
+          profile_json TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS user_quiz_attempts (
+          user_id TEXT NOT NULL,
+          attempt_id TEXT NOT NULL,
+          attempt_json TEXT NOT NULL,
+          submitted_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, attempt_id)
+        );
+        CREATE TABLE IF NOT EXISTS user_progress (
+          user_id TEXT NOT NULL,
+          progress_key TEXT NOT NULL,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'completed',
+          progress_percentage INTEGER NOT NULL DEFAULT 100,
+          time_spent_seconds INTEGER NOT NULL DEFAULT 0,
+          last_accessed_at TEXT NOT NULL,
+          PRIMARY KEY (user_id, progress_key)
+        );
+        CREATE TABLE IF NOT EXISTS auth_rate_limits (
+          rate_key TEXT PRIMARY KEY,
+          count INTEGER NOT NULL DEFAULT 0,
+          reset_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_id ON auth_sessions(user_id);
+        CREATE INDEX IF NOT EXISTS idx_auth_verifications_expires_at ON auth_verifications(expires_at);
+        CREATE INDEX IF NOT EXISTS idx_user_quiz_attempts_user_id ON user_quiz_attempts(user_id, submitted_at);
+        CREATE INDEX IF NOT EXISTS idx_user_progress_user_id ON user_progress(user_id, last_accessed_at);
       `);
     })().catch((err) => {
       schemaPromise = null;
@@ -485,5 +515,252 @@ export const tursoAuthStore = {
       markTursoFailure(err);
       return false;
     }
+  },
+
+  async checkHealthReadWrite(probeKey) {
+    const client = getAuthTursoClient();
+    if (!client) return false;
+    try {
+      await ensureAuthSchema(client);
+      const identifier = `health:${probeKey}`;
+      const expiresAt = Date.now() + 30000;
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO auth_verifications
+          (identifier, email, type, code_hash, salt, attempts, max_attempts, is_verified, resend_cooldown_until, expires_at, pending_data_json, created_at)
+          VALUES (?, 'health@local', 'health', 'ok', 'salt', 0, 5, 0, ?, ?, NULL, ?)`,
+        args: [identifier, expiresAt, expiresAt, Date.now()],
+      });
+      const res = await client.execute({
+        sql: 'SELECT code_hash FROM auth_verifications WHERE identifier = ? LIMIT 1',
+        args: [identifier],
+      });
+      await client.execute({
+        sql: 'DELETE FROM auth_verifications WHERE identifier = ?',
+        args: [identifier],
+      });
+      return res.rows[0]?.code_hash === 'ok';
+    } catch (err) {
+      markTursoFailure(err);
+      return false;
+    }
+  },
+
+  async peekRateLimit(key, maxRequests = 5) {
+    const client = getAuthTursoClient();
+    if (!client) return null;
+    try {
+      await ensureAuthSchema(client);
+      const now = Date.now();
+      const res = await client.execute({
+        sql: 'SELECT count, reset_at FROM auth_rate_limits WHERE rate_key = ? LIMIT 1',
+        args: [key],
+      });
+      if (res.rows.length === 0) return { allowed: true, remaining: maxRequests };
+      const resetAt = Number(res.rows[0].reset_at) || 0;
+      const count = Number(res.rows[0].count) || 0;
+      if (now > resetAt) return { allowed: true, remaining: maxRequests };
+      if (count >= maxRequests) {
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((resetAt - now) / 1000)) };
+      }
+      return { allowed: true, remaining: maxRequests - count };
+    } catch (err) {
+      markTursoFailure(err);
+      return null;
+    }
+  },
+
+  async checkRateLimit(key, maxRequests = 5, windowMs = 60000) {
+    const client = getAuthTursoClient();
+    if (!client) return null;
+    try {
+      await ensureAuthSchema(client);
+      const now = Date.now();
+      const res = await client.execute({
+        sql: 'SELECT count, reset_at FROM auth_rate_limits WHERE rate_key = ? LIMIT 1',
+        args: [key],
+      });
+
+      if (res.rows.length === 0 || now > Number(res.rows[0].reset_at || 0)) {
+        const nextReset = now + windowMs;
+        await client.execute({
+          sql: 'INSERT OR REPLACE INTO auth_rate_limits (rate_key, count, reset_at) VALUES (?, 1, ?)',
+          args: [key, nextReset],
+        });
+        return { allowed: true, remaining: maxRequests - 1 };
+      }
+
+      const count = Number(res.rows[0].count) || 0;
+      const resetAt = Number(res.rows[0].reset_at);
+      if (count >= maxRequests) {
+        return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((resetAt - now) / 1000)) };
+      }
+
+      const nextCount = count + 1;
+      await client.execute({
+        sql: 'UPDATE auth_rate_limits SET count = ? WHERE rate_key = ?',
+        args: [nextCount, key],
+      });
+      return { allowed: true, remaining: maxRequests - nextCount };
+    } catch (err) {
+      markTursoFailure(err);
+      return null;
+    }
+  },
+
+  async clearRateLimit(key) {
+    const client = getAuthTursoClient();
+    if (!client) return false;
+    try {
+      await ensureAuthSchema(client);
+      await client.execute({
+        sql: 'DELETE FROM auth_rate_limits WHERE rate_key = ?',
+        args: [key],
+      });
+      return true;
+    } catch (err) {
+      markTursoFailure(err);
+      return false;
+    }
+  },
+
+  async getUserProgress(userId) {
+    const client = getAuthTursoClient();
+    if (!client) return undefined;
+    try {
+      await ensureAuthSchema(client);
+      const res = await client.execute({
+        sql: 'SELECT * FROM user_progress WHERE user_id = ? ORDER BY last_accessed_at DESC',
+        args: [userId],
+      });
+      return res.rows.map((r) => ({
+        userId: r.user_id,
+        progressKey: r.progress_key,
+        entityType: r.entity_type,
+        entityId: r.entity_id,
+        status: r.status,
+        progressPercentage: Number(r.progress_percentage) || 0,
+        timeSpentSeconds: Number(r.time_spent_seconds) || 0,
+        lastAccessedAt: r.last_accessed_at,
+      }));
+    } catch (err) {
+      markTursoFailure(err);
+      return undefined;
+    }
+  },
+
+  async saveUserProgress(userId, progress) {
+    const client = getAuthTursoClient();
+    if (!client) return null;
+    try {
+      await ensureAuthSchema(client);
+      const progressKey = progress.progressKey || `${progress.entityType || 'lesson'}:${progress.entityId}`;
+      const lastAccessedAt = new Date().toISOString();
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO user_progress
+          (user_id, progress_key, entity_type, entity_id, status, progress_percentage, time_spent_seconds, last_accessed_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        args: [
+          userId,
+          progressKey,
+          progress.entityType || 'lesson',
+          progress.entityId || progressKey,
+          progress.status || 'completed',
+          Number(progress.progressPercentage) || 100,
+          Number(progress.timeSpentSeconds) || 0,
+          lastAccessedAt,
+        ],
+      });
+      return { userId, progressKey, ...progress, lastAccessedAt };
+    } catch (err) {
+      markTursoFailure(err);
+      return null;
+    }
+  },
+
+  async getUserProfile(userId) {
+    const client = getAuthTursoClient();
+    if (!client) return undefined;
+    try {
+      await ensureAuthSchema(client);
+      const [res, quizRes] = await Promise.all([
+        client.execute({
+          sql: 'SELECT profile_json FROM user_profiles WHERE user_id = ? LIMIT 1',
+          args: [userId],
+        }),
+        client.execute({
+          sql: 'SELECT attempt_json FROM user_quiz_attempts WHERE user_id = ? ORDER BY submitted_at DESC LIMIT 50',
+          args: [userId],
+        }),
+      ]);
+      const quizRows = quizRes.rows.map((r) => JSON.parse(r.attempt_json));
+      if (res.rows.length === 0) {
+        return quizRows.length > 0 ? { userId, id: userId, quizHistory: quizRows } : null;
+      }
+      const parsed = JSON.parse(res.rows[0].profile_json);
+      if ((!parsed.quizHistory || parsed.quizHistory.length === 0) && quizRows.length > 0) {
+        parsed.quizHistory = quizRows;
+      }
+      return parsed;
+    } catch (err) {
+      markTursoFailure(err);
+      return undefined;
+    }
+  },
+
+  async saveUserProfile(profile) {
+    const client = getAuthTursoClient();
+    if (!client) return null;
+    try {
+      await ensureAuthSchema(client);
+      const userId = profile.userId || profile.id;
+      const now = new Date().toISOString();
+      const item = { ...profile, userId, updatedAt: now };
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO user_profiles (user_id, profile_json, updated_at)
+              VALUES (?, ?, ?)`,
+        args: [userId, JSON.stringify(item), item.updatedAt],
+      });
+
+      if (Array.isArray(profile.completedLessons)) {
+        const statements = profile.completedLessons.map((lessonId) => ({
+          sql: `INSERT OR REPLACE INTO user_progress
+            (user_id, progress_key, entity_type, entity_id, status, progress_percentage, time_spent_seconds, last_accessed_at)
+            VALUES (?, ?, 'lesson', ?, 'completed', 100, 0, ?)`,
+          args: [userId, `lesson:${lessonId}`, lessonId, now],
+        }));
+        if (statements.length > 0) {
+          await client.batch(statements, 'write');
+        }
+      }
+      return item;
+    } catch (err) {
+      markTursoFailure(err);
+      return null;
+    }
+  },
+
+  async recordQuizAttempt(userId, attempt) {
+    const client = getAuthTursoClient();
+    if (!client) return null;
+    try {
+      await ensureAuthSchema(client);
+      const attemptId = attempt.id || `${Date.now()}`;
+      const submittedAt = attempt.date || new Date().toISOString();
+      const attemptItem = { userId, attemptId, ...attempt, submittedAt };
+      await client.execute({
+        sql: `INSERT OR REPLACE INTO user_quiz_attempts (user_id, attempt_id, attempt_json, submitted_at)
+              VALUES (?, ?, ?, ?)`,
+        args: [userId, attemptId, JSON.stringify(attemptItem), submittedAt],
+      });
+      return attemptItem;
+    } catch (err) {
+      markTursoFailure(err);
+      return null;
+    }
+  },
+
+  resetFailureCache() {
+    tursoUnavailableUntil = 0;
+    schemaPromise = null;
   },
 };

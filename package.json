@@ -3,12 +3,15 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20 <25"
+  },
   "scripts": {
     "dev": "vite",
     "dev:all": "node scripts/dev-all.mjs",
     "server": "node server/server.mjs",
-    "setup:db": "node scripts/setup-dynamodb.mjs",
-    "test:db": "node scripts/test-dynamodb.mjs",
+    "setup:db": "node scripts/setup-turso.mjs",
+    "test:db": "node scripts/setup-turso.mjs",
     "test:auth": "node tests/auth.test.mjs",
     "test:chat-db": "node tests/chat-database.test.mjs",
     "test:chat-e2e": "node tests/chat-api-e2e.test.mjs",
@@ -23,8 +26,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@aws-sdk/client-dynamodb": "^3.1149.0",
-    "@aws-sdk/lib-dynamodb": "^3.1149.0",
     "@google/genai": "^2.28.0",
     "@libsql/client": "^0.18.0",
     "@react-three/drei": "^10.7.9",

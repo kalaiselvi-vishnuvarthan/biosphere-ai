@@ -16,64 +16,87 @@
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import { VISUALIZATION_REGISTRY, resolveRegistryVisualization } from './visualizationRegistry.mjs';
+import { cleanEnvValue, getConfiguredSecret } from './envConfig.mjs';
 
 dotenv.config();
 
 const BUILTIN_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.5-flash',
+  'gemini-flash-latest',
+];
+
+const DEPRECATED_OR_RETIRED_MODELS = new Set([
+  'gemini-pro',
+  'gemini-1.0-pro',
+  'gemini-1.5-pro',
+  'gemini-1.5-flash',
+  'gemini-1.5-flash-8b',
+  'gemini-2.0-flash',
   'gemini-2.5-flash',
   'gemini-2.5-flash-lite',
-  'gemini-2.0-flash',
-];
+]);
 
 class ScientificAiService {
   constructor() {
-    this.primaryModel = (process.env.GEMINI_MODEL || '').trim() || 'gemini-2.5-flash';
-    this.fallbackModel = (process.env.GEMINI_FALLBACK_MODEL || '').trim() || 'gemini-2.5-flash-lite';
+    this.primaryModel = cleanEnvValue(process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite';
+    this.fallbackModel = cleanEnvValue(process.env.GEMINI_FALLBACK_MODEL) || 'gemini-3.8-flash';
   }
 
   /**
    * Build an ordered, deduplicated list of candidate Gemini models.
    * Respects simulated test models (`models/simulated-*`) so failure-path tests remain deterministic.
+   * Moves known retired/legacy models behind current supported models automatically.
    */
   getCandidateModels() {
-    const primary = (this.primaryModel || '').trim();
-    const fallback = (this.fallbackModel || '').trim();
+    const primary = cleanEnvValue(this.primaryModel || process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite';
+    const fallback = cleanEnvValue(this.fallbackModel || process.env.GEMINI_FALLBACK_MODEL) || 'gemini-3.8-flash';
     const isSimulatedTest =
       primary.startsWith('models/simulated-') || fallback.startsWith('models/simulated-');
 
-    const envExtra = (process.env.GEMINI_FALLBACK_MODELS || '')
+    const envExtra = cleanEnvValue(process.env.GEMINI_FALLBACK_MODELS)
       .split(',')
       .map((m) => m.trim())
       .filter(Boolean);
 
-    const candidates = [
+    const rawCandidates = [
       primary,
       fallback,
       ...envExtra,
       ...(isSimulatedTest ? [] : BUILTIN_FALLBACK_MODELS),
     ].filter(Boolean);
 
-    return Array.from(new Set(candidates));
+    if (isSimulatedTest) {
+      return Array.from(new Set(rawCandidates));
+    }
+
+    const active = [];
+    const legacy = [];
+    for (const model of rawCandidates) {
+      if (DEPRECATED_OR_RETIRED_MODELS.has(model)) {
+        legacy.push(model);
+      } else {
+        active.push(model);
+      }
+    }
+
+    return Array.from(new Set([...active, ...legacy]));
   }
 
   /**
    * Securely retrieve the active Gemini API key from server environment
    */
   getApiKey() {
-    return (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+    return getConfiguredSecret(['GEMINI_API_KEY', 'GOOGLE_API_KEY'], { minLength: 11 });
   }
 
   /**
    * Check if Gemini API is configured on the backend
    */
   isGenAiConfigured() {
-    const key = this.getApiKey();
-    return Boolean(
-      key &&
-      typeof key === 'string' &&
-      key.trim().length > 10 &&
-      !key.startsWith('your_')
-    );
+    return Boolean(this.getApiKey());
   }
 
   /**
@@ -124,10 +147,12 @@ class ScientificAiService {
    * Diagnostic and status reporting
    */
   getStatus() {
+    const primary = cleanEnvValue(this.primaryModel || process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite';
+    const fallback = cleanEnvValue(this.fallbackModel || process.env.GEMINI_FALLBACK_MODEL) || 'gemini-3.8-flash';
     return {
       configured: this.isGenAiConfigured(),
-      primaryModel: this.primaryModel,
-      fallbackModel: this.fallbackModel,
+      primaryModel: primary,
+      fallbackModel: fallback,
       fallbackModels: this.getCandidateModels().slice(1),
       engine: 'Google Gemini AI (Direct Conversational Intelligence)',
       ragMandatory: false,
@@ -146,9 +171,6 @@ class ScientificAiService {
       const plan = resolveRegistryVisualization(context.lastOrganId, learningMode);
       if (plan) return plan;
     }
-
-    // Direct keyword search in query against approved registry items
-    const registryKeys = Object.keys(VISUALIZATION_REGISTRY);
 
     // Entity keyword map to registry keys
     const KEYWORD_MAP = [
@@ -361,19 +383,32 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
   async executeGeminiCall({ systemInstruction, contents }) {
     const client = this.getClient();
     const modelsToTry = this.getCandidateModels();
+    const timeoutMs = Math.max(5000, Number(process.env.GEMINI_REQUEST_TIMEOUT_MS) || 25000);
 
     const attempts = [];
     let lastError = null;
 
     for (const model of modelsToTry) {
+      let timeoutHandle;
       try {
-        const response = await client.models.generateContent({
-          model,
-          contents,
-          config: {
-            systemInstruction,
-          },
-        });
+        const response = await Promise.race([
+          client.models.generateContent({
+            model,
+            contents,
+            config: {
+              systemInstruction,
+            },
+          }),
+          new Promise((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              const timeoutErr = new Error(`Gemini request timed out after ${timeoutMs}ms for model "${model}".`);
+              timeoutErr.status = 504;
+              timeoutErr.code = 'GEMINI_TIMEOUT';
+              reject(timeoutErr);
+            }, timeoutMs);
+          }),
+        ]);
+        clearTimeout(timeoutHandle);
 
         const generatedText = response.text || '';
         if (generatedText && generatedText.trim().length > 0) {
@@ -387,6 +422,7 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
         attempts.push({ model, status: 502, code: 'EMPTY_RESPONSE', message: emptyMsg });
         lastError = new Error(emptyMsg);
       } catch (err) {
+        clearTimeout(timeoutHandle);
         lastError = err;
         const { status, rpcStatus, reason, cleanMessage, rawMessage } = this.extractUpstreamError(err);
         attempts.push({
@@ -445,6 +481,10 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
       errorCode = 'GEMINI_QUOTA_EXCEEDED';
       httpStatus = 429;
       headline = `Gemini API quota or rate limit exceeded for [${attemptedModels.join(', ')}]`;
+    } else if (finalStatus === 504 || finalRpc === 'GEMINI_TIMEOUT') {
+      errorCode = 'GEMINI_TIMEOUT';
+      httpStatus = 504;
+      headline = `Gemini AI request timed out for [${attemptedModels.join(', ')}]`;
     } else if (finalStatus === 400 || finalRpc === 'INVALID_ARGUMENT') {
       errorCode = 'GEMINI_INVALID_REQUEST';
       httpStatus = 400;

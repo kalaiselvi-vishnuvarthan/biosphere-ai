@@ -65,12 +65,12 @@ type AiStatusListener = (info: AiStatusInfo) => void;
 
 class AiTutorService {
   private serverConfigured: boolean = false;
-  private activeModel: string = 'gemini-2.5-flash';
+  private activeModel: string = 'gemini-3.5-flash-lite';
   private statusInfo: AiStatusInfo = {
     status: 'checking',
     configured: false,
     label: 'Checking AI...',
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
   };
   private statusListeners: Set<AiStatusListener> = new Set();
 

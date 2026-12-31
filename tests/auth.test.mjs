@@ -31,11 +31,10 @@ import {
   hashCode,
   hashPassword,
   comparePassword,
-  rawClient,
-} from '../server/authDynamo.mjs';
+  checkTursoAuthHealth,
+} from '../server/authService.mjs';
 import { authRouter } from '../server/authRouter.mjs';
 import { verifyMailConnection, isGmailConfigured } from '../server/mailer.mjs';
-import { ListTablesCommand } from '@aws-sdk/client-dynamodb';
 
 const TEST_PORT = 3199;
 const BASE_URL = `http://localhost:${TEST_PORT}/api/auth`;
@@ -196,20 +195,18 @@ async function runTests() {
     }
 
     // ------------------------------------------------------------------------
-    // POINT 8: AWS DynamoDB Persistence Status
+    // POINT 8: Turso Auth Persistence Status
     // ------------------------------------------------------------------------
-    console.log('\n--- 4. AWS DynamoDB Resource Status ---');
-    let isDynamoAccessible = false;
+    console.log('\n--- 4. Turso Database Resource Status ---');
     try {
-      const listRes = await rawClient.send(new ListTablesCommand({}));
-      isDynamoAccessible = true;
-      pass(`Connected to AWS DynamoDB in ${process.env.AWS_REGION || 'us-east-1'}. Found tables: ${listRes.TableNames?.join(', ')}`);
-    } catch (e) {
-      if (e.message?.includes('service control policy') || e.message?.includes('explicit deny')) {
-        block('AWS DynamoDB live read/write', 'AWS Organization SCP explicitly denies DynamoDB on account 388371826642. DynamoDB operations will fail until policy is updated.');
+      const tursoDiag = await checkTursoAuthHealth();
+      if (tursoDiag.connected) {
+        pass(`Connected cleanly to Turso (${tursoDiag.provider}), R/W test: ${tursoDiag.readWriteTest}`);
       } else {
-        block('AWS DynamoDB live read/write', `DynamoDB error: ${e.name} - ${e.message}`);
+        block('Turso live read/write', tursoDiag.error || 'Turso unavailable offline.');
       }
+    } catch (e) {
+      block('Turso live read/write', e.message);
     }
 
     // ------------------------------------------------------------------------
@@ -371,23 +368,34 @@ async function runTests() {
 
     // POINT 4: Registration request validation & no OTP in response
     try {
-      const res = await fetch(`${BASE_URL}/register/request-code`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fullName: 'Test Scholar',
-          email: 'test_sec_user@gmail.com',
-          password: 'password123',
-          confirmPassword: 'password123',
-        }),
-      });
+      const prevGUser = process.env.GMAIL_USER;
+      const prevGPass = process.env.GMAIL_APP_PASSWORD;
+      process.env.GMAIL_USER = '';
+      process.env.GMAIL_APP_PASSWORD = '';
+      try {
+        const res = await fetch(`${BASE_URL}/register/request-code`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fullName: 'Test Scholar',
+            email: 'test_sec_user@gmail.com',
+            password: 'password123',
+            confirmPassword: 'password123',
+          }),
+        });
 
-      const data = await res.json();
-      // Inspect payload: Never contain OTP or code!
-      assert(data.code === undefined, 'Security violation: OTP found in API response!');
-      assert(data.otp === undefined, 'Security violation: OTP found in API response!');
-      assert(data.verificationCode === undefined, 'Security violation: verificationCode found in API response!');
-      pass('Registration endpoint NEVER exposes OTP or verificationCode in API response');
+        const data = await res.json();
+        // Inspect payload: Never contain OTP or code!
+        assert(data.code === undefined, 'Security violation: OTP found in API response!');
+        assert(data.otp === undefined, 'Security violation: OTP found in API response!');
+        assert(data.verificationCode === undefined, 'Security violation: verificationCode found in API response!');
+        pass('Registration endpoint NEVER exposes OTP or verificationCode in API response');
+      } finally {
+        if (prevGUser === undefined) delete process.env.GMAIL_USER;
+        else process.env.GMAIL_USER = prevGUser;
+        if (prevGPass === undefined) delete process.env.GMAIL_APP_PASSWORD;
+        else process.env.GMAIL_APP_PASSWORD = prevGPass;
+      }
     } catch (e) { fail('No OTP in API response', e); }
 
     // POINT 12: Logout invalidates session
@@ -412,9 +420,9 @@ async function runTests() {
       assert(res.ok, 'Status endpoint HTTP OK');
       const data = await res.json();
       assert(data.success === true, 'Status success');
-      assert(data.authMode === 'DYNAMODB_AND_GMAIL', 'Auth mode DynamoDB and Gmail');
+      assert(data.authMode === 'TURSO_AND_GMAIL', 'Auth mode Turso and Gmail');
       assert(data.gmail !== undefined, 'Gmail status present');
-      assert(data.dynamoDb !== undefined, 'DynamoDB status present');
+      assert(data.tursoAuth !== undefined, 'Turso auth status present');
       pass('Health & status endpoint returns honest diagnostics without silent fallbacks');
     } catch (e) { fail('Health & status endpoint', e); }
 
