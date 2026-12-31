@@ -1,6 +1,25 @@
+/**
+ * BioSphere AI — Gmail OTP Email Service
+ *
+ * Supports three delivery transports so email verification works reliably across
+ * localhost, Vercel Serverless Functions, and Render Free/Paid Web Services:
+ *
+ * 1. Gmail API over HTTPS (Port 443) via OAuth 2.0 (`GMAIL_OAUTH_CLIENT_ID`,
+ *    `GMAIL_OAUTH_CLIENT_SECRET`, `GMAIL_OAUTH_REFRESH_TOKEN`, `GMAIL_USER`).
+ *    Recommended for Render Free Web Services where outbound SMTP ports are blocked.
+ *
+ * 2. Signed HTTPS Mail Relay (`MAIL_RELAY_URL` + `MAIL_RELAY_SECRET` / `AUTH_HMAC_SECRET`)
+ *    over Port 443 to Vercel `/api/auth/internal-mail-relay` when using Gmail App Password.
+ *
+ * 3. Direct Gmail SMTP (`smtp.gmail.com:465`) using `GMAIL_USER` + `GMAIL_APP_PASSWORD`
+ *    for localhost, Vercel Serverless Functions, and paid Render services.
+ */
+
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
 import { cleanEnvValue, isPlaceholderValue, isProductionRuntime } from './envConfig.mjs';
+import { signMailRelayPayload } from './authService.mjs';
+
 dotenv.config();
 
 let cachedTransporter = null;
@@ -18,16 +37,44 @@ function escapeHtml(str) {
 export function getGmailCredentials() {
   const user = cleanEnvValue(process.env.GMAIL_USER || process.env.GMAIL_SENDER_ADDRESS || '');
   const rawPass = cleanEnvValue(process.env.GMAIL_APP_PASSWORD || '');
-  const pass = rawPass.replace(/\s+/g, ''); // Strip spaces from Gmail App Passwords
+  const pass = rawPass.replace(/\s+/g, '');
   if (isPlaceholderValue(user) || isPlaceholderValue(pass)) {
     return { user: '', pass: '', hasPlaceholder: Boolean(user || rawPass) };
   }
   return { user, pass, hasPlaceholder: false };
 }
 
+export function getGmailOAuthCredentials() {
+  const user = cleanEnvValue(process.env.GMAIL_USER || process.env.GMAIL_SENDER_ADDRESS || '');
+  const clientId = cleanEnvValue(process.env.GMAIL_OAUTH_CLIENT_ID || '');
+  const clientSecret = cleanEnvValue(process.env.GMAIL_OAUTH_CLIENT_SECRET || '');
+  const refreshToken = cleanEnvValue(process.env.GMAIL_OAUTH_REFRESH_TOKEN || '');
+
+  if (
+    isPlaceholderValue(user) ||
+    isPlaceholderValue(clientId) ||
+    isPlaceholderValue(clientSecret) ||
+    isPlaceholderValue(refreshToken)
+  ) {
+    return { configured: false, user: '', clientId: '', clientSecret: '', refreshToken: '' };
+  }
+
+  return { configured: true, user, clientId, clientSecret, refreshToken };
+}
+
+export function getMailRelayConfig() {
+  const relayUrl = cleanEnvValue(process.env.MAIL_RELAY_URL || '');
+  if (!relayUrl || isPlaceholderValue(relayUrl) || !/^https?:\/\//i.test(relayUrl)) {
+    return { configured: false, url: '' };
+  }
+  return { configured: true, url: relayUrl };
+}
+
 export function isGmailConfigured() {
   const { user, pass } = getGmailCredentials();
-  return Boolean(user && pass);
+  const oauth = getGmailOAuthCredentials();
+  const relay = getMailRelayConfig();
+  return Boolean((user && pass) || oauth.configured || relay.configured);
 }
 
 export function getTransporter() {
@@ -47,10 +94,7 @@ export function getTransporter() {
     host: 'smtp.gmail.com',
     port: 465,
     secure: true,
-    auth: {
-      user,
-      pass,
-    },
+    auth: { user, pass },
     connectionTimeout: 10000,
     greetingTimeout: 10000,
     socketTimeout: 15000,
@@ -60,18 +104,94 @@ export function getTransporter() {
   return cachedTransporter;
 }
 
-/**
- * Verify SMTP connection with Gmail servers.
- */
+async function fetchGmailOAuthAccessToken(oauth) {
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({
+      client_id: oauth.clientId,
+      client_secret: oauth.clientSecret,
+      refresh_token: oauth.refreshToken,
+      grant_type: 'refresh_token',
+    }),
+    signal: AbortSignal.timeout(10000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.access_token) {
+    throw new Error(data.error_description || data.error || `OAuth token request failed (HTTP ${res.status})`);
+  }
+  return data.access_token;
+}
+
+function buildMimeMessage({ fromUser, toEmail, subject, plainText, html }) {
+  const boundary = `biosphere_${Date.now().toString(36)}`;
+  const lines = [
+    `From: "BioSphere AI" <${fromUser}>`,
+    `To: ${toEmail}`,
+    `Subject: =?UTF-8?B?${Buffer.from(subject, 'utf8').toString('base64')}?=`,
+    'MIME-Version: 1.0',
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    '',
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    Buffer.from(plainText, 'utf8').toString('base64'),
+    '',
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    'Content-Transfer-Encoding: base64',
+    '',
+    Buffer.from(html, 'utf8').toString('base64'),
+    '',
+    `--${boundary}--`,
+  ];
+  return Buffer.from(lines.join('\r\n'), 'utf8').toString('base64url');
+}
+
 export async function verifyMailConnection() {
+  const oauth = getGmailOAuthCredentials();
+  if (oauth.configured) {
+    try {
+      await fetchGmailOAuthAccessToken(oauth);
+      return {
+        configured: true,
+        transport: 'gmail_oauth2_https',
+        status: 'VERIFIED',
+        sender: oauth.user,
+        message: `Gmail OAuth 2.0 HTTPS API verified for ${oauth.user}.`,
+      };
+    } catch (err) {
+      return {
+        configured: true,
+        transport: 'gmail_oauth2_https',
+        status: 'FAILED',
+        sender: oauth.user,
+        error: `Gmail OAuth 2.0 verification failed: ${err.message}`,
+      };
+    }
+  }
+
+  const relay = getMailRelayConfig();
+  if (relay.configured) {
+    return {
+      configured: true,
+      transport: 'vercel_https_relay',
+      status: 'CONFIGURED',
+      sender: getGmailCredentials().user || 'relay-configured',
+      message: 'HTTPS OTP mail relay configured over port 443.',
+    };
+  }
+
   const { user, pass, hasPlaceholder } = getGmailCredentials();
   if (!user || !pass) {
     return {
       configured: false,
+      transport: 'unconfigured',
       status: 'NOT_CONFIGURED',
       error: hasPlaceholder
-        ? 'Gmail credentials (GMAIL_USER / GMAIL_APP_PASSWORD) still contain placeholder values. Set a real Gmail address and 16-character App Password in Vercel Environment Variables.'
-        : 'Gmail credentials (GMAIL_USER and GMAIL_APP_PASSWORD) are not configured in the backend environment.',
+        ? 'Gmail credentials (GMAIL_USER / GMAIL_APP_PASSWORD) still contain placeholder values. Set real credentials or Gmail OAuth 2.0 over HTTPS.'
+        : 'Gmail credentials (GMAIL_USER and GMAIL_APP_PASSWORD or GMAIL_OAUTH_*) are not configured in the backend environment.',
     };
   }
 
@@ -80,42 +200,27 @@ export async function verifyMailConnection() {
     await transporter.verify();
     return {
       configured: true,
+      transport: 'gmail_smtp',
       status: 'VERIFIED',
       sender: user,
       message: `Successfully authenticated with smtp.gmail.com as ${user}.`,
     };
   } catch (err) {
     const safeError = err.message || 'Unknown SMTP error';
+    const isRender = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID);
+    const hint = isRender && /timeout|timed out|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(safeError)
+      ? ' Render Free Web Services block outbound SMTP ports 25/465/587; configure Gmail OAuth 2.0 over HTTPS (GMAIL_OAUTH_*) or MAIL_RELAY_URL over port 443, or upgrade to a paid Render plan.'
+      : '';
     return {
       configured: true,
+      transport: 'gmail_smtp',
       status: 'FAILED',
       sender: user,
-      error: `Gmail SMTP authentication failed: ${safeError}`,
+      error: `Gmail SMTP authentication failed: ${safeError}.${hint}`,
     };
   }
 }
 
-/**
- * Construct email content matching exact required BioSphere AI specifications:
- *
- * Registration subject: BioSphere AI — Your Email Verification Code
- * Password reset subject: BioSphere AI — Password Reset Code
- *
- * Plaintext format:
- * BioSphere AI
- *
- * Hello [User's Name],
- *
- * Your verification code is:
- *
- * [Six-digit numeric code]
- *
- * Enter this code in BioSphere AI to continue. It expires in 10 minutes.
- *
- * If you did not request this code, please ignore this email.
- *
- * BioSphere AI Team
- */
 function buildEmailTemplate({ recipientName, code, type }) {
   const isRegister = type === 'register';
   const subject = isRegister
@@ -156,7 +261,7 @@ function buildEmailTemplate({ recipientName, code, type }) {
           <tr>
             <td style="padding: 24px 32px; background: linear-gradient(135deg, #083344 0%, #0c1222 100%); border-bottom: 1px solid #1e293b;">
               <div style="font-size: 24px; font-weight: 800; color: #38bdf8; letter-spacing: -0.5px;">
-                🧬 BioSphere <span style="color: #22d3ee;">AI</span>
+                BioSphere <span style="color: #22d3ee;">AI</span>
               </div>
             </td>
           </tr>
@@ -195,24 +300,117 @@ function buildEmailTemplate({ recipientName, code, type }) {
 }
 
 /**
- * Dispatch real verification email to the user's email address via Gmail SMTP.
+ * Send email directly via Gmail SMTP (bypassing relay routing).
  */
-export async function sendVerificationEmail({ toEmail, recipientName, code, type = 'register' }) {
+export async function sendViaDirectSmtp({ toEmail, recipientName, code, type = 'register' }) {
   const { user } = getGmailCredentials();
   const transporter = getTransporter();
+  if (!transporter) {
+    throw new Error('GMAIL_USER and GMAIL_APP_PASSWORD are not configured for SMTP delivery.');
+  }
+  const { subject, plainText, html } = buildEmailTemplate({ recipientName, code, type });
+  const info = await transporter.sendMail({
+    from: `"BioSphere AI" <${user}>`,
+    to: toEmail,
+    subject,
+    text: plainText,
+    html,
+  });
+  return {
+    success: true,
+    transport: 'gmail_smtp',
+    messageId: info.messageId,
+    accepted: info.accepted,
+    recipient: toEmail,
+  };
+}
 
+/**
+ * Dispatch real verification email across available transports (OAuth2 HTTPS -> HTTPS Relay -> SMTP).
+ */
+export async function sendVerificationEmail({ toEmail, recipientName, code, type = 'register' }) {
+  const { subject, plainText, html } = buildEmailTemplate({ recipientName, code, type });
+
+  // 1. Prefer Gmail API with OAuth 2.0 over HTTPS (port 443; works on Render Free tier)
+  const oauth = getGmailOAuthCredentials();
+  if (oauth.configured) {
+    try {
+      const accessToken = await fetchGmailOAuthAccessToken(oauth);
+      const raw = buildMimeMessage({
+        fromUser: oauth.user,
+        toEmail,
+        subject,
+        plainText,
+        html,
+      });
+      const res = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ raw }),
+        signal: AbortSignal.timeout(12000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data?.error?.message || `Gmail API HTTP ${res.status}`);
+      }
+      return {
+        success: true,
+        transport: 'gmail_oauth2_https',
+        messageId: data.id || `gmail_api_${Date.now()}`,
+        recipient: toEmail,
+      };
+    } catch (err) {
+      throw new Error(`Gmail OAuth 2.0 delivery failed: ${err.message}`);
+    }
+  }
+
+  // 2. HTTPS Mail Relay (e.g., Render Free -> Vercel SMTP over HTTPS port 443)
+  const relay = getMailRelayConfig();
+  if (relay.configured) {
+    try {
+      const payloadStr = JSON.stringify({ toEmail, recipientName, code, type, ts: Date.now() });
+      const sig = signMailRelayPayload(payloadStr);
+      const res = await fetch(relay.url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-biosphere-mail-signature': sig,
+        },
+        body: payloadStr,
+        signal: AbortSignal.timeout(15000),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data?.success) {
+        throw new Error(data?.error || `Mail relay returned HTTP ${res.status}`);
+      }
+      return {
+        success: true,
+        transport: 'vercel_https_relay',
+        messageId: data.messageId || `relay_${Date.now()}`,
+        recipient: toEmail,
+      };
+    } catch (err) {
+      throw new Error(`OTP HTTPS mail relay failed: ${err.message}`);
+    }
+  }
+
+  // 3. Direct Gmail SMTP (App Password)
+  const transporter = getTransporter();
   if (!transporter) {
     if (isProductionRuntime()) {
       throw new Error(
-        'Email OTP delivery is not configured on the live server. Set real GMAIL_USER and GMAIL_APP_PASSWORD values (not placeholder text) in your deployment Environment Variables.'
+        'Email OTP delivery is not configured on the live server. Set real GMAIL_USER and GMAIL_APP_PASSWORD values (or GMAIL_OAUTH_* / MAIL_RELAY_URL) in your deployment Environment Variables.'
       );
     }
     console.log(`\n======================================================`);
-    console.log(`[BioSphere AI Mailer] 🚀 DEV / LOCAL FALLBACK ACTIVE`);
+    console.log(`[BioSphere AI Mailer] DEV / LOCAL FALLBACK ACTIVE`);
     console.log(`[BioSphere AI Mailer] Recipient: ${toEmail} (${recipientName})`);
     console.log(`[BioSphere AI Mailer] Purpose:   ${type.toUpperCase()}`);
-    console.log(`[BioSphere AI Mailer] 🔑 6-DIGIT VERIFICATION CODE: [ ${code} ]`);
-    console.log(`[BioSphere AI Mailer] (To receive this in your real Gmail inbox, set GMAIL_USER and GMAIL_APP_PASSWORD in .env)`);
+    console.log(`[BioSphere AI Mailer] 6-DIGIT VERIFICATION CODE: [ ${code} ]`);
+    console.log(`[BioSphere AI Mailer] (Set GMAIL_USER and GMAIL_APP_PASSWORD in .env for real Gmail delivery)`);
     console.log(`======================================================\n`);
     return {
       success: true,
@@ -222,27 +420,13 @@ export async function sendVerificationEmail({ toEmail, recipientName, code, type
     };
   }
 
-  const { subject, plainText, html } = buildEmailTemplate({ recipientName, code, type });
-
   try {
-    console.log(`[BioSphere AI Mailer] Dispatching ${type} OTP to ${toEmail} via smtp.gmail.com...`);
-    const info = await transporter.sendMail({
-      from: `"BioSphere AI" <${user}>`,
-      to: toEmail,
-      subject,
-      text: plainText,
-      html,
-    });
-
-    console.log(`[BioSphere AI Mailer] SMTP server accepted message for ${toEmail} (MessageId: ${info.messageId})`);
-    return {
-      success: true,
-      messageId: info.messageId,
-      accepted: info.accepted,
-      recipient: toEmail,
-    };
+    return await sendViaDirectSmtp({ toEmail, recipientName, code, type });
   } catch (err) {
-    console.error(`[BioSphere AI Mailer] SMTP delivery failure to ${toEmail}:`, err.message);
-    throw new Error(`Gmail SMTP delivery failed: ${err.message}. Verify that GMAIL_USER and a valid 16-character GMAIL_APP_PASSWORD are provided.`);
+    const isRender = Boolean(process.env.RENDER || process.env.RENDER_SERVICE_ID);
+    const hint = isRender && /timeout|timed out|ETIMEDOUT|ECONNREFUSED|ENETUNREACH/i.test(err.message)
+      ? ' Note: Render Free tier blocks outbound SMTP ports 25/465/587; use GMAIL_OAUTH_* or MAIL_RELAY_URL over HTTPS.'
+      : '';
+    throw new Error(`Gmail SMTP delivery failed: ${err.message}.${hint}`);
   }
 }

@@ -46,10 +46,10 @@ async function run() {
       cleanEnvValue,
       isPlaceholderValue,
       isTursoUrlConfigured,
-      getSafeAwsCredentials,
+      resolveStorageBackend,
     } = await import('../server/envConfig.mjs');
     const { scientificAiService } = await import('../server/aiService.mjs');
-    const { checkDynamoConnection } = await import('../server/dynamoClient.mjs');
+    const { checkTursoAuthHealth } = await import('../server/authService.mjs');
     const { app } = await import('../server/app.mjs');
     const vercelHandler = (await import('../api/index.mjs')).default;
 
@@ -122,7 +122,7 @@ async function run() {
 
     await test('production runtime fails closed without AUTH_HMAC_SECRET (no hardcoded secret)', () => {
       const script = `
-        import('./server/authDynamo.mjs').then(m => {
+        import('./server/authService.mjs').then(m => {
           try {
             m.signStatelessSessionToken({ userId: 'u1', expiresAt: Date.now() + 60000 });
             process.exit(2);
@@ -181,7 +181,8 @@ async function run() {
         assert.equal(dbRes.status, 200);
         const dbJson = await dbRes.json();
         assert.equal(dbJson.success, true);
-        assert.ok(['NOT_CONFIGURED', 'CONNECTED', 'INVALID_CREDENTIALS', 'SCP_RESTRICTED', 'CONNECTION_FAILED'].includes(dbJson.architecture.database1_DynamoDB.status));
+        assert.equal(dbJson.storageBackend, 'turso');
+        assert.ok(['CONNECTED', 'DISCONNECTED'].includes(dbJson.architecture.database1_TursoAuthAndApp.status));
         assert.equal(JSON.stringify(dbJson).includes('388371826642'), false);
       });
 
@@ -392,6 +393,31 @@ async function run() {
             const quizJson = await quizRes.json();
             assert.equal(quizJson.storage, 'turso');
 
+            // Learning Progress Persistence in Turso
+            const progRes = await fetch(base + '/api/user/progress', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+              body: JSON.stringify({
+                userId,
+                progress: { progressKey: 'lesson:renal-01', entityType: 'lesson', entityId: 'renal-01', status: 'completed', progressPercentage: 100 },
+              }),
+            });
+            assert.equal(progRes.status, 200);
+            const getProgRes = await fetch(base + '/api/user/progress/' + userId, {
+              headers: { Authorization: 'Bearer ' + token },
+            });
+            const getProgJson = await getProgRes.json();
+            assert.equal(getProgJson.progress.some((p) => p.entityId === 'renal-01'), true);
+
+            // Persistent Rate Limit stored in Turso auth_rate_limits
+            const { checkRateLimit } = await import('./server/authService.mjs');
+            const r1 = await checkRateLimit('audit_persist_rl', 2, 60000);
+            const r2 = await checkRateLimit('audit_persist_rl', 2, 60000);
+            const r3 = await checkRateLimit('audit_persist_rl', 2, 60000);
+            assert.equal(r1.allowed, true);
+            assert.equal(r2.allowed, true);
+            assert.equal(r3.allowed, false);
+
             // Chat History Persistence in Turso
             const convRes = await fetch(base + '/api/chat/conversations', {
               method: 'POST',
@@ -465,22 +491,17 @@ async function run() {
       server.close();
     }
 
-    await test('AWS creds state accurately flags placeholder or configured keys', () => {
-      const state = getSafeAwsCredentials();
-      assert.equal(typeof state.configured, 'boolean');
+    await test('Storage backend resolves exclusively to Turso with zero AWS SDK imports', () => {
+      assert.equal(resolveStorageBackend(), 'turso');
+      const pkgText = fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf8');
+      assert.equal(pkgText.includes('@aws-sdk/'), false);
     });
 
-    await test('DynamoDB connection check never leaks hardcoded account ARNs', async () => {
-      const diag = await checkDynamoConnection();
-      assert.equal('accountArn' in diag, false);
-    });
-
-    await test('Non-destructive migration script runs cleanly in --dry-run mode', () => {
-      const out = execFileSync(process.execPath, ['scripts/migrate-turso-to-dynamodb.mjs'], {
-        cwd: ROOT_DIR,
-        encoding: 'utf8',
-      });
-      assert.match(out, /DRY-RUN MODE/);
+    await test('Turso Auth health check reports clean schema & connection diagnostics', async () => {
+      const diag = await checkTursoAuthHealth();
+      assert.equal(typeof diag.connected, 'boolean');
+      assert.ok(Array.isArray(diag.tables) && diag.tables.includes('auth_rate_limits'));
+      assert.ok(diag.tables.includes('user_progress'));
     });
   } finally {
     if (originalAuthStore !== null) {

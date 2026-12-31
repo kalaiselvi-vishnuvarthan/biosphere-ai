@@ -154,7 +154,7 @@ export async function getChatDatabaseForUser(userOrIdentity, operationType = 'ch
 
   let user = typeof userOrIdentity === 'object' ? userOrIdentity : null;
   if (!user && typeof userOrIdentity === 'string') {
-    const { findUserById } = await import('./authDynamo.mjs');
+    const { findUserById } = await import('./authService.mjs');
     user = await findUserById(userOrIdentity);
     if (!user) {
       throw new Error(`User "${userOrIdentity}" not found in authoritative account store.`);

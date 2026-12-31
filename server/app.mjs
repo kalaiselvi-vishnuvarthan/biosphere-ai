@@ -27,9 +27,6 @@ export function ensureBackendInitialized() {
   if (!initPromise) {
     initPromise = (async () => {
       try {
-        if ((cleanEnvValue(process.env.STORAGE_BACKEND) || '').toLowerCase() === 'dynamodb') {
-          return true;
-        }
         await runAllTursoMigrations();
         return true;
       } catch (err) {
@@ -49,26 +46,39 @@ const allowedOrigins = cleanEnvValue(process.env.ALLOWED_ORIGINS)
   .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
+function isOriginAllowed(origin) {
+  if (!origin) return true;
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  if (allowedOrigins.length === 0) return true;
+  if (allowedOrigins.includes(cleanOrigin)) return true;
+  return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleanOrigin);
+}
+
 app.use(
   cors({
     origin(origin, callback) {
-      if (!origin) return callback(null, true);
-      const cleanOrigin = origin.replace(/\/+$/, '');
-      if (allowedOrigins.length > 0) {
-        if (allowedOrigins.includes(cleanOrigin)) return callback(null, true);
-        if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleanOrigin)) {
-          return callback(null, true);
-        }
-        return callback(new Error(`Origin ${origin} not allowed by CORS policy.`));
-      }
-      // Allow same-origin / dynamic preview URLs when explicit allowlist is unset
-      return callback(null, true);
+      if (isOriginAllowed(origin)) return callback(null, true);
+      return callback(new Error(`Origin ${origin} not allowed by CORS policy.`));
     },
     credentials: true,
   })
 );
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 app.use(cookieParser());
+
+// Enforce strict Origin check against cookie-authenticated mutating requests when ALLOWED_ORIGINS is configured
+app.use((req, res, next) => {
+  if (allowedOrigins.length > 0 && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+    const reqOrigin = req.headers.origin;
+    if (reqOrigin && !isOriginAllowed(reqOrigin)) {
+      return res.status(403).json({
+        success: false,
+        error: 'Cross-site request rejected by CSRF origin policy.',
+      });
+    }
+  }
+  next();
+});
 
 // Ensure Turso chat shards are migrated only for endpoints that persist or read chat history
 app.use(['/api/chat/conversations', '/api/chat/feedback', '/api/chat/usage'], async (_req, _res, next) => {

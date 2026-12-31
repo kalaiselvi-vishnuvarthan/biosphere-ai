@@ -74,31 +74,6 @@ export function getConfiguredSecret(envNames, { minLength = 1 } = {}) {
   return '';
 }
 
-export function getSafeAwsCredentials() {
-  const accessKeyId = cleanEnvValue(process.env.AWS_ACCESS_KEY_ID);
-  const secretAccessKey = cleanEnvValue(process.env.AWS_SECRET_ACCESS_KEY);
-  const sessionToken = cleanEnvValue(process.env.AWS_SESSION_TOKEN);
-
-  const hasAny = Boolean(accessKeyId || secretAccessKey);
-  if (isPlaceholderValue(accessKeyId) || isPlaceholderValue(secretAccessKey)) {
-    return {
-      configured: false,
-      hasPlaceholder: hasAny,
-      credentials: null,
-    };
-  }
-
-  return {
-    configured: true,
-    hasPlaceholder: false,
-    credentials: {
-      accessKeyId,
-      secretAccessKey,
-      ...(sessionToken && !isPlaceholderValue(sessionToken) ? { sessionToken } : {}),
-    },
-  };
-}
-
 export function isTursoUrlConfigured(url, token) {
   const cleanUrl = cleanEnvValue(url);
   if (!cleanUrl || isPlaceholderValue(cleanUrl)) {
@@ -137,15 +112,8 @@ export function isAnyTursoConfigured() {
 }
 
 /**
- * Determine active primary persistence backend.
- * Uses Turso by default whenever configured (or when STORAGE_BACKEND=turso) so all
- * login, OTP, sessions, user profiles, quizzes, and chat history run on Turso cleanly.
+ * Sole database provider resolver: always routes persistence through Turso.
  */
 export function resolveStorageBackend() {
-  const explicit = cleanEnvValue(process.env.STORAGE_BACKEND).toLowerCase();
-  if (explicit === 'dynamodb') return 'dynamodb';
-  if (explicit === 'turso') return 'turso';
-  if (isAnyTursoConfigured()) return 'turso';
-  if (getSafeAwsCredentials().configured) return 'dynamodb';
   return 'turso';
 }

@@ -37,7 +37,7 @@ import {
   deleteConversation,
 } from '../server/chatService.mjs';
 import { localStore } from '../server/localAuthStore.mjs';
-import { hashPassword, findUserById } from '../server/authDynamo.mjs';
+import { hashPassword, findUserById } from '../server/authService.mjs';
 import { authRouter } from '../server/authRouter.mjs';
 import { chatRouter } from '../server/chatRouter.mjs';
 import { apiRouter } from '../server/apiRouter.mjs';

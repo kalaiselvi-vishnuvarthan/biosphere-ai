@@ -383,19 +383,32 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
   async executeGeminiCall({ systemInstruction, contents }) {
     const client = this.getClient();
     const modelsToTry = this.getCandidateModels();
+    const timeoutMs = Math.max(5000, Number(process.env.GEMINI_REQUEST_TIMEOUT_MS) || 25000);
 
     const attempts = [];
     let lastError = null;
 
     for (const model of modelsToTry) {
+      let timeoutHandle;
       try {
-        const response = await client.models.generateContent({
-          model,
-          contents,
-          config: {
-            systemInstruction,
-          },
-        });
+        const response = await Promise.race([
+          client.models.generateContent({
+            model,
+            contents,
+            config: {
+              systemInstruction,
+            },
+          }),
+          new Promise((_, reject) => {
+            timeoutHandle = setTimeout(() => {
+              const timeoutErr = new Error(`Gemini request timed out after ${timeoutMs}ms for model "${model}".`);
+              timeoutErr.status = 504;
+              timeoutErr.code = 'GEMINI_TIMEOUT';
+              reject(timeoutErr);
+            }, timeoutMs);
+          }),
+        ]);
+        clearTimeout(timeoutHandle);
 
         const generatedText = response.text || '';
         if (generatedText && generatedText.trim().length > 0) {
@@ -409,6 +422,7 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
         attempts.push({ model, status: 502, code: 'EMPTY_RESPONSE', message: emptyMsg });
         lastError = new Error(emptyMsg);
       } catch (err) {
+        clearTimeout(timeoutHandle);
         lastError = err;
         const { status, rpcStatus, reason, cleanMessage, rawMessage } = this.extractUpstreamError(err);
         attempts.push({
@@ -467,6 +481,10 @@ Discipline Domain: ${disciplineId || 'Human Biology'}`;
       errorCode = 'GEMINI_QUOTA_EXCEEDED';
       httpStatus = 429;
       headline = `Gemini API quota or rate limit exceeded for [${attemptedModels.join(', ')}]`;
+    } else if (finalStatus === 504 || finalRpc === 'GEMINI_TIMEOUT') {
+      errorCode = 'GEMINI_TIMEOUT';
+      httpStatus = 504;
+      headline = `Gemini AI request timed out for [${attemptedModels.join(', ')}]`;
     } else if (finalStatus === 400 || finalRpc === 'INVALID_ARGUMENT') {
       errorCode = 'GEMINI_INVALID_REQUEST';
       httpStatus = 400;

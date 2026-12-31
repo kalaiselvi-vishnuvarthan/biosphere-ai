@@ -31,11 +31,10 @@ import {
   hashCode,
   hashPassword,
   comparePassword,
-  rawClient,
-} from '../server/authDynamo.mjs';
+  checkTursoAuthHealth,
+} from '../server/authService.mjs';
 import { authRouter } from '../server/authRouter.mjs';
 import { verifyMailConnection, isGmailConfigured } from '../server/mailer.mjs';
-import { ListTablesCommand } from '@aws-sdk/client-dynamodb';
 
 const TEST_PORT = 3199;
 const BASE_URL = `http://localhost:${TEST_PORT}/api/auth`;
@@ -196,20 +195,18 @@ async function runTests() {
     }
 
     // ------------------------------------------------------------------------
-    // POINT 8: AWS DynamoDB Persistence Status
+    // POINT 8: Turso Auth Persistence Status
     // ------------------------------------------------------------------------
-    console.log('\n--- 4. AWS DynamoDB Resource Status ---');
-    let isDynamoAccessible = false;
+    console.log('\n--- 4. Turso Database Resource Status ---');
     try {
-      const listRes = await rawClient.send(new ListTablesCommand({}));
-      isDynamoAccessible = true;
-      pass(`Connected to AWS DynamoDB in ${process.env.AWS_REGION || 'us-east-1'}. Found tables: ${listRes.TableNames?.join(', ')}`);
-    } catch (e) {
-      if (e.message?.includes('service control policy') || e.message?.includes('explicit deny')) {
-        block('AWS DynamoDB live read/write', 'AWS Organization SCP explicitly denies DynamoDB on account 388371826642. DynamoDB operations will fail until policy is updated.');
+      const tursoDiag = await checkTursoAuthHealth();
+      if (tursoDiag.connected) {
+        pass(`Connected cleanly to Turso (${tursoDiag.provider}), R/W test: ${tursoDiag.readWriteTest}`);
       } else {
-        block('AWS DynamoDB live read/write', `DynamoDB error: ${e.name} - ${e.message}`);
+        block('Turso live read/write', tursoDiag.error || 'Turso unavailable offline.');
       }
+    } catch (e) {
+      block('Turso live read/write', e.message);
     }
 
     // ------------------------------------------------------------------------
@@ -412,9 +409,9 @@ async function runTests() {
       assert(res.ok, 'Status endpoint HTTP OK');
       const data = await res.json();
       assert(data.success === true, 'Status success');
-      assert(data.authMode === 'DYNAMODB_AND_GMAIL', 'Auth mode DynamoDB and Gmail');
+      assert(data.authMode === 'TURSO_AND_GMAIL', 'Auth mode Turso and Gmail');
       assert(data.gmail !== undefined, 'Gmail status present');
-      assert(data.dynamoDb !== undefined, 'DynamoDB status present');
+      assert(data.tursoAuth !== undefined, 'Turso auth status present');
       pass('Health & status endpoint returns honest diagnostics without silent fallbacks');
     } catch (e) { fail('Health & status endpoint', e); }
 

@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { userDataService, type UserProfile } from '../../services/supabase';
-import { dynamoDbService } from '../../services/dynamoDbService';
+import { tursoDbService } from '../../services/tursoDbService';
 import { BIOLOGY_TOPICS } from '../../data/biologyTopics';
 import { Award, BookOpen, TrendingUp, Clock, Flame, BarChart2 } from 'lucide-react';
 
@@ -13,7 +13,7 @@ export const LearningDashboard: React.FC<LearningDashboardProps> = () => {
   const [profile, setProfile] = useState<UserProfile>(() => userDataService.getProfile());
 
   useEffect(() => {
-    dynamoDbService.getProfile().then(p => {
+    tursoDbService.getProfile().then(p => {
       if (p) setProfile(p);
     });
   }, []);

@@ -6,9 +6,8 @@
  */
 
 import express from 'express';
-import { getSession, findUserById } from './authDynamo.mjs';
-import { calculateShardNumber, checkAllTursoHealth, getChatDatabaseForUser, getShardConfig } from './tursoClient.mjs';
-import { getSafeAwsCredentials, resolveStorageBackend } from './envConfig.mjs';
+import { getSession, findUserById } from './authService.mjs';
+import { checkAllTursoHealth, getChatDatabaseForUser } from './tursoClient.mjs';
 import {
   listConversations,
   getConversationWithMessages,
@@ -110,27 +109,6 @@ async function requireAuth(req, res, next) {
         error: 'Active account not found.',
         requiresAuth: true,
       });
-    }
-
-    const storageMode = resolveStorageBackend();
-    const candidateSeq = Number(user.registrationSequence) || 1;
-    const assignedShard = Number(user.shardNumber) || calculateShardNumber(candidateSeq);
-    const shardCfg = getShardConfig(assignedShard);
-    const useDynamoChat =
-      storageMode === 'dynamodb' &&
-      !shardCfg.configured &&
-      getSafeAwsCredentials().configured;
-
-    if (useDynamoChat) {
-      req.auth = {
-        userId: user.userId,
-        shardNumber: assignedShard,
-        shardName: `dynamodb-chat (shard-${assignedShard})`,
-        registrationSequence: candidateSeq,
-        storageBackend: 'dynamodb',
-        user,
-      };
-      return next();
     }
 
     // Resolve permanent database strictly via centralized resolver

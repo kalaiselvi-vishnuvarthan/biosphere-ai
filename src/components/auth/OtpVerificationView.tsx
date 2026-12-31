@@ -602,7 +602,7 @@ export const OtpVerificationView: React.FC<OtpVerificationViewProps> = ({
               >
                 {loading ? (
                   <>
-                    <RefreshCw className="w-4 h-4 animate-spin" /> Verifying Code with DynamoDB...
+                    <RefreshCw className="w-4 h-4 animate-spin" /> Verifying Code with Turso...
                   </>
                 ) : (
                   <>
