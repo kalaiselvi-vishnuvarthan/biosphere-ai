@@ -7,7 +7,8 @@
 
 import express from 'express';
 import { getSession, findUserById } from './authDynamo.mjs';
-import { checkAllTursoHealth, getChatDatabaseForUser, SHARD_NUMBERS } from './tursoClient.mjs';
+import { calculateShardNumber, checkAllTursoHealth, getChatDatabaseForUser, getShardConfig } from './tursoClient.mjs';
+import { cleanEnvValue, getSafeAwsCredentials } from './envConfig.mjs';
 import {
   listConversations,
   getConversationWithMessages,
@@ -111,6 +112,26 @@ async function requireAuth(req, res, next) {
       });
     }
 
+    const storageMode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
+    const candidateSeq = Number(user.registrationSequence) || 1;
+    const assignedShard = Number(user.shardNumber) || calculateShardNumber(candidateSeq);
+    const shardCfg = getShardConfig(assignedShard);
+    const useDynamoChat =
+      storageMode === 'dynamodb' ||
+      (storageMode === 'auto' && !shardCfg.configured && getSafeAwsCredentials().configured);
+
+    if (useDynamoChat) {
+      req.auth = {
+        userId: user.userId,
+        shardNumber: assignedShard,
+        shardName: `dynamodb-chat (shard-${assignedShard})`,
+        registrationSequence: candidateSeq,
+        storageBackend: 'dynamodb',
+        user,
+      };
+      return next();
+    }
+
     // Resolve permanent database strictly via centralized resolver
     // Rejects missing or invalid assignments instead of silently defaulting to 1
     const db = await getChatDatabaseForUser(user, 'middleware_auth');
@@ -120,6 +141,7 @@ async function requireAuth(req, res, next) {
       shardNumber: db.shardNumber,
       shardName: db.shardName,
       registrationSequence: user.registrationSequence,
+      storageBackend: 'turso',
       user,
     };
 

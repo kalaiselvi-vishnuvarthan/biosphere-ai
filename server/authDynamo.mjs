@@ -19,10 +19,17 @@ import dotenv from 'dotenv';
 import { localStore } from './localAuthStore.mjs';
 import { tursoAuthStore } from './tursoAuthStore.mjs';
 import { calculateShardNumber } from './tursoClient.mjs';
+import {
+  cleanEnvValue,
+  getConfiguredSecret,
+  getSafeAwsCredentials,
+  isProductionRuntime,
+} from './envConfig.mjs';
 
 dotenv.config();
 
-let dynamoUnavailableUntil = 0;
+const awsCredState = getSafeAwsCredentials();
+let dynamoUnavailableUntil = awsCredState.hasPlaceholder ? Number.MAX_SAFE_INTEGER : 0;
 
 function isDynamoSkipped() {
   return Date.now() < dynamoUnavailableUntil;
@@ -65,7 +72,8 @@ export function signStatelessOtpToken(record) {
     ).toString('base64url');
     const sig = crypto.createHmac('sha256', requireHmacSecret()).update(`otp:${payload}`).digest('base64url');
     return `${payload}.${sig}`;
-  } catch {
+  } catch (err) {
+    if (err?.code === 'CONFIG_MISSING_AUTH_SECRET') throw err;
     return null;
   }
 }
@@ -88,9 +96,15 @@ export function verifyStatelessOtpToken(token, expectedEmail, expectedType) {
   }
 }
 
-export function signStatelessSessionToken({ userId, isGuest = false, expiresAt }) {
+export function signStatelessSessionToken({ userId, isGuest = false, expiresAt, userSummary = null }) {
   const payload = Buffer.from(
-    JSON.stringify({ sessionId: generateSessionId(), userId, isGuest: Boolean(isGuest), expiresAt })
+    JSON.stringify({
+      sessionId: generateSessionId(),
+      userId,
+      isGuest: Boolean(isGuest),
+      expiresAt,
+      ...(userSummary ? { userSummary } : {}),
+    })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', requireHmacSecret()).update(`sess:${payload}`).digest('base64url');
   return `sess_v1.${payload}.${sig}`;
@@ -113,31 +127,42 @@ export function verifyStatelessSessionToken(token) {
       userId: parsed.userId,
       isGuest: Boolean(parsed.isGuest),
       expiresAt: Number(parsed.expiresAt),
+      ...(parsed.userSummary ? { userSummary: parsed.userSummary } : {}),
     };
   } catch {
     return null;
   }
 }
 
-const configuredHmac = (process.env.AUTH_HMAC_SECRET || '').trim();
-const productionRuntime = Boolean(process.env.VERCEL || process.env.NODE_ENV === 'production');
-const HMAC_SECRET = configuredHmac && !configuredHmac.startsWith('your_') && configuredHmac.length >= 32
+const configuredHmac = getConfiguredSecret(['AUTH_HMAC_SECRET'], { minLength: 32 });
+const productionRuntime = isProductionRuntime();
+const HMAC_SECRET = configuredHmac
   ? configuredHmac
-  : productionRuntime ? null : crypto.randomBytes(32).toString('hex');
+  : productionRuntime
+    ? null
+    : crypto.randomBytes(32).toString('hex');
+
+export function isHmacConfigured() {
+  return Boolean(configuredHmac);
+}
+
 function requireHmacSecret() {
-  if (!HMAC_SECRET) throw new Error('Authentication signing secret is not configured securely.');
+  if (!HMAC_SECRET) {
+    const err = new Error(
+      'Authentication signing secret (AUTH_HMAC_SECRET) is missing, placeholder, or shorter than 32 characters in the server environment.'
+    );
+    err.code = 'CONFIG_MISSING_AUTH_SECRET';
+    err.statusCode = 503;
+    throw err;
+  }
   return HMAC_SECRET;
 }
-const region = process.env.AWS_REGION || 'us-east-1';
+const region = cleanEnvValue(process.env.AWS_REGION) || 'us-east-1';
 
-// Support standard AWS credentials from environment or AWS credential chain
+// Support standard valid AWS credentials from environment or AWS credential chain
 const clientConfig = { region };
-if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
-  clientConfig.credentials = {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-    ...(process.env.AWS_SESSION_TOKEN ? { sessionToken: process.env.AWS_SESSION_TOKEN } : {}),
-  };
+if (awsCredState.configured && awsCredState.credentials) {
+  clientConfig.credentials = awsCredState.credentials;
 }
 
 export const rawClient = new DynamoDBClient(clientConfig);
@@ -262,10 +287,18 @@ export async function checkDynamoHealth() {
     tablesStatus: {},
     readWriteTest: 'NOT_ATTEMPTED',
     error: null,
+    errorCode: null,
     scpDenial: false,
     remediation: null,
     localFallbackActive: true,
   };
+
+  if (awsCredState.hasPlaceholder) {
+    diagnostic.errorCode = 'MISSING_OR_PLACEHOLDER_CREDENTIALS';
+    diagnostic.error = 'AWS credentials contain placeholder values in server environment.';
+    diagnostic.remediation = 'Set real AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in server environment variables.';
+    return diagnostic;
+  }
 
   try {
     const listRes = await rawClient.send(new ListTablesCommand({}));
@@ -879,7 +912,26 @@ export async function revokeAllUserSessions(userId) {
 // In-Memory Rate Limiting for Endpoint Protection
 // ============================================================================
 
+/**
+ * Non-mutating check + explicit increment helpers for rate limiting.
+ */
 const rateLimits = new Map();
+
+export function peekRateLimit(key, maxRequests = 5, windowMs = 60000) {
+  const now = Date.now();
+  const record = rateLimits.get(key);
+  if (!record || now > record.resetAt) {
+    return { allowed: true, remaining: maxRequests };
+  }
+  if (record.count >= maxRequests) {
+    return { allowed: false, retryAfterSeconds: Math.max(1, Math.ceil((record.resetAt - now) / 1000)) };
+  }
+  return { allowed: true, remaining: maxRequests - record.count };
+}
+
+export function clearRateLimit(key) {
+  rateLimits.delete(key);
+}
 
 export function checkRateLimit(key, maxRequests = 5, windowMs = 60000) {
   const now = Date.now();

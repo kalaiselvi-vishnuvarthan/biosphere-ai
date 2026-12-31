@@ -1,44 +1,25 @@
 import nodemailer from 'nodemailer';
 import dotenv from 'dotenv';
+import { cleanEnvValue, isPlaceholderValue, isProductionRuntime } from './envConfig.mjs';
 dotenv.config();
-
-/**
- * BioSphere AI — Production Gmail SMTP Email Delivery Service
- * 
- * Complies with strict delivery guarantees:
- * - Reads GMAIL_USER and GMAIL_APP_PASSWORD from backend environment.
- * - Connects to smtp.gmail.com (port 465 SSL or port 587 TLS).
- * - Exact subjects and body format requested for BioSphere AI.
- * - Safely logs errors without exposing credentials or OTP codes.
- * - Never fakes success: if SMTP send fails or credentials missing, throws an error.
- */
 
 let cachedTransporter = null;
 let lastUsedSignature = '';
 
-const IS_SERVERLESS = Boolean(
-  process.env.VERCEL ||
-  process.env.VERCEL_ENV ||
-  process.env.AWS_LAMBDA_FUNCTION_NAME
-);
-
-function isPlaceholderCredential(val) {
-  if (!val || typeof val !== 'string') return true;
-  const trimmed = val.trim().toLowerCase();
-  return (
-    trimmed.length === 0 ||
-    trimmed.startsWith('your_') ||
-    trimmed === 'your_email@gmail.com' ||
-    trimmed === 'your_gmail_app_password' ||
-    trimmed.endsWith('@example.com')
-  );
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
 export function getGmailCredentials() {
-  const user = (process.env.GMAIL_USER || process.env.GMAIL_SENDER_ADDRESS || '').trim();
-  const rawPass = (process.env.GMAIL_APP_PASSWORD || '').trim();
+  const user = cleanEnvValue(process.env.GMAIL_USER || process.env.GMAIL_SENDER_ADDRESS || '');
+  const rawPass = cleanEnvValue(process.env.GMAIL_APP_PASSWORD || '');
   const pass = rawPass.replace(/\s+/g, ''); // Strip spaces from Gmail App Passwords
-  if (isPlaceholderCredential(user) || isPlaceholderCredential(pass)) {
+  if (isPlaceholderValue(user) || isPlaceholderValue(pass)) {
     return { user: '', pass: '', hasPlaceholder: Boolean(user || rawPass) };
   }
   return { user, pass, hasPlaceholder: false };
@@ -142,6 +123,7 @@ function buildEmailTemplate({ recipientName, code, type }) {
     : 'BioSphere AI — Password Reset Code';
 
   const name = (recipientName || 'BioSphere Scholar').trim();
+  const safeHtmlName = escapeHtml(name);
 
   const plainText = [
     'BioSphere AI',
@@ -181,7 +163,7 @@ function buildEmailTemplate({ recipientName, code, type }) {
           <tr>
             <td style="padding: 32px 32px 24px 32px;">
               <p style="font-size: 16px; font-weight: 700; color: #ffffff; margin: 0 0 16px 0;">
-                Hello ${name},
+                Hello ${safeHtmlName},
               </p>
               <p style="font-size: 14px; color: #cbd5e1; margin: 0 0 16px 0; line-height: 1.5;">
                 Your verification code is:
@@ -220,9 +202,9 @@ export async function sendVerificationEmail({ toEmail, recipientName, code, type
   const transporter = getTransporter();
 
   if (!transporter) {
-    if (IS_SERVERLESS) {
+    if (isProductionRuntime()) {
       throw new Error(
-        'Email OTP delivery is not configured on the live server. Set real GMAIL_USER and GMAIL_APP_PASSWORD values (not placeholder text) in Vercel Environment Variables and redeploy.'
+        'Email OTP delivery is not configured on the live server. Set real GMAIL_USER and GMAIL_APP_PASSWORD values (not placeholder text) in your deployment Environment Variables.'
       );
     }
     console.log(`\n======================================================`);

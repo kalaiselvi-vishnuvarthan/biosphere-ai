@@ -11,7 +11,28 @@
  */
 
 import crypto from 'crypto';
-import { getTursoClientForShard } from './tursoClient.mjs';
+import { getShardConfig, getTursoClientForShard } from './tursoClient.mjs';
+import { cleanEnvValue, getSafeAwsCredentials } from './envConfig.mjs';
+import {
+  listDynamoConversations,
+  getDynamoConversationWithMessages,
+  createDynamoConversation,
+  saveDynamoMessage,
+  updateDynamoConversationTitle,
+  deleteDynamoConversation,
+  recordDynamoFeedback,
+  recordDynamoUsageEvent,
+} from './chatDynamo.mjs';
+
+export function resolveChatStorageBackend(shardNumber = 1) {
+  const mode = (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase();
+  if (mode === 'dynamodb') return 'dynamodb';
+  if (mode === 'turso') return 'turso';
+  const cfg = getShardConfig(shardNumber);
+  if (cfg.configured) return 'turso';
+  if (getSafeAwsCredentials().configured) return 'dynamodb';
+  return 'turso';
+}
 
 /**
  * Helper to truncate preview text safely
@@ -28,6 +49,9 @@ function createPreview(text, maxLength = 80) {
  */
 export async function listConversations(userId, shardNumber) {
   if (!userId) throw new Error('userId is required');
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return listDynamoConversations(userId);
+  }
   const client = getTursoClientForShard(shardNumber);
 
   const res = await client.execute({
@@ -54,6 +78,9 @@ export async function listConversations(userId, shardNumber) {
  */
 export async function getConversationWithMessages(conversationId, userId, shardNumber) {
   if (!conversationId || !userId) throw new Error('conversationId and userId are required');
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return getDynamoConversationWithMessages(conversationId, userId);
+  }
   const client = getTursoClientForShard(shardNumber);
 
   // 1. Ownership check
@@ -118,6 +145,9 @@ export async function getConversationWithMessages(conversationId, userId, shardN
  */
 export async function createConversation(userId, shardNumber, { conversationId, title, initialMessage, metadata }) {
   if (!userId) throw new Error('userId is required');
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return createDynamoConversation(userId, { conversationId, title, initialMessage, metadata });
+  }
   const client = getTursoClientForShard(shardNumber);
 
   const convId = conversationId || `conv_${crypto.randomUUID()}`;
@@ -180,6 +210,9 @@ export async function createConversation(userId, shardNumber, { conversationId, 
 export async function saveMessage(userId, shardNumber, { conversationId, messageId, role, content, metadata }) {
   if (!userId || !conversationId) throw new Error('userId and conversationId are required');
   if (!role || !content) throw new Error('role and content are required');
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return saveDynamoMessage(userId, { conversationId, messageId, role, content, metadata });
+  }
 
   const client = getTursoClientForShard(shardNumber);
 
@@ -231,6 +264,9 @@ export async function updateConversationTitle(conversationId, userId, shardNumbe
   if (!conversationId || !userId) throw new Error('conversationId and userId are required');
   const cleanTitle = (newTitle || '').trim();
   if (!cleanTitle) throw new Error('Title cannot be empty');
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return updateDynamoConversationTitle(conversationId, userId, cleanTitle);
+  }
 
   const client = getTursoClientForShard(shardNumber);
   const now = new Date().toISOString();
@@ -260,6 +296,9 @@ export async function updateConversationTitle(conversationId, userId, shardNumbe
  */
 export async function deleteConversation(conversationId, userId, shardNumber) {
   if (!conversationId || !userId) throw new Error('conversationId and userId are required');
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return deleteDynamoConversation(conversationId, userId);
+  }
   const client = getTursoClientForShard(shardNumber);
 
   // 1. Verify ownership
@@ -303,6 +342,9 @@ export async function recordFeedback(userId, shardNumber, { feedbackId, conversa
   if (!userId || !conversationId || !messageId) {
     throw new Error('userId, conversationId, and messageId are required for feedback');
   }
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return recordDynamoFeedback(userId, { conversationId, messageId, rating: String(rating || 'positive'), comment });
+  }
 
   const client = getTursoClientForShard(shardNumber);
   const fbId = feedbackId || `fb_${crypto.randomUUID()}`;
@@ -332,6 +374,9 @@ export async function recordFeedback(userId, shardNumber, { feedbackId, conversa
 export async function recordUsageEvent(userId, shardNumber, { eventId, conversationId, eventType, metadata }) {
   if (!userId || !eventType) {
     throw new Error('userId and eventType are required for usage events');
+  }
+  if (resolveChatStorageBackend(shardNumber) === 'dynamodb') {
+    return recordDynamoUsageEvent(userId, { conversationId, eventType, metadata });
   }
 
   const client = getTursoClientForShard(shardNumber);

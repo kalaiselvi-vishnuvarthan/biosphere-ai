@@ -1,56 +1,81 @@
-import { DynamoDBClient, ListTablesCommand, DescribeTableCommand, CreateTableCommand } from '@aws-sdk/client-dynamodb';
-import { DynamoDBDocumentClient, GetCommand, PutCommand, UpdateCommand, QueryCommand } from '@aws-sdk/lib-dynamodb';
+import { DynamoDBClient, ListTablesCommand, CreateTableCommand } from '@aws-sdk/client-dynamodb';
+import { DynamoDBDocumentClient, GetCommand, PutCommand } from '@aws-sdk/lib-dynamodb';
 import dotenv from 'dotenv';
+import { cleanEnvValue, getSafeAwsCredentials } from './envConfig.mjs';
 dotenv.config();
 
-const region = process.env.AWS_REGION || 'us-east-1';
-const accessKeyId = process.env.AWS_ACCESS_KEY_ID || '';
-const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY || '';
+const region = cleanEnvValue(process.env.AWS_REGION) || 'us-east-1';
 
-export const TABLE_USERS = process.env.DYNAMODB_TABLE_USERS || 'BioSphere_Users';
-export const TABLE_PROGRESS = process.env.DYNAMODB_TABLE_PROGRESS || 'BioSphere_UserProgress';
-export const TABLE_QUIZ = process.env.DYNAMODB_TABLE_QUIZ_ATTEMPTS || 'BioSphere_QuizAttempts';
+export const TABLE_USERS = cleanEnvValue(process.env.DYNAMODB_TABLE_USERS) || 'BioSphere_Users';
+export const TABLE_PROGRESS = cleanEnvValue(process.env.DYNAMODB_TABLE_PROGRESS) || 'BioSphere_UserProgress';
+export const TABLE_QUIZ = cleanEnvValue(process.env.DYNAMODB_TABLE_QUIZ_ATTEMPTS) || 'BioSphere_QuizAttempts';
+
+const awsCredState = getSafeAwsCredentials();
+const clientConfig = { region };
+if (awsCredState.configured && awsCredState.credentials) {
+  clientConfig.credentials = awsCredState.credentials;
+}
 
 // Low-level AWS SDK client
-export const rawClient = new DynamoDBClient({
-  region,
-  credentials: {
-    accessKeyId,
-    secretAccessKey,
-  },
-});
+export const rawClient = new DynamoDBClient(clientConfig);
 
 // Document client for easy JSON unmarshalling
-export const docClient = DynamoDBDocumentClient.from(rawClient);
+export const docClient = DynamoDBDocumentClient.from(rawClient, {
+  marshallOptions: { removeUndefinedValues: true },
+});
 
 /**
- * Perform a live check on DynamoDB in us-east-1 and return comprehensive diagnostics.
+ * Perform a live check on DynamoDB in configured region and return safe diagnostics.
  */
 export async function checkDynamoConnection() {
-  if (!accessKeyId || !secretAccessKey) {
+  if (!awsCredState.configured) {
     return {
       connected: false,
       region,
       tables: { usersTable: TABLE_USERS, progressTable: TABLE_PROGRESS, quizTable: TABLE_QUIZ },
-      error: 'AWS credentials not configured in server environment (.env).',
+      error: awsCredState.hasPlaceholder
+        ? 'AWS credentials contain placeholder values in server environment.'
+        : 'AWS credentials not configured in server environment.',
       errorCode: 'MISSING_CREDENTIALS',
-      remediation: 'Provide AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in server-side .env file.',
+      scpDenial: false,
+      remediation: 'Provide valid AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY in server environment variables.',
     };
   }
 
   try {
     const listRes = await rawClient.send(new ListTablesCommand({}));
+    const existing = listRes.TableNames || [];
+    const required = [
+      TABLE_USERS,
+      cleanEnvValue(process.env.DYNAMODB_TABLE_IDENTITIES) || 'BioSphere_IdentityMappings',
+      cleanEnvValue(process.env.DYNAMODB_TABLE_VERIFICATIONS) || 'BioSphere_VerificationCodes',
+      cleanEnvValue(process.env.DYNAMODB_TABLE_SESSIONS) || 'BioSphere_Sessions',
+      TABLE_PROGRESS,
+      TABLE_QUIZ,
+    ];
+    const tablesStatus = {};
+    for (const tbl of required) {
+      tablesStatus[tbl] = existing.includes(tbl) ? 'EXISTS' : 'MISSING';
+    }
+
     return {
       connected: true,
       region,
       tables: { usersTable: TABLE_USERS, progressTable: TABLE_PROGRESS, quizTable: TABLE_QUIZ },
-      existingTablesInRegion: listRes.TableNames || [],
+      tablesStatus,
+      existingTablesInRegion: existing,
+      scpDenial: false,
       message: `Successfully connected to AWS DynamoDB in ${region}.`,
     };
   } catch (err) {
     const errMsg = err.message || '';
     const isScp = errMsg.includes('service control policy') || errMsg.includes('explicit deny');
     const isAccessDenied = err.name === 'AccessDeniedException';
+    const isInvalidCreds =
+      err.name === 'UnrecognizedClientException' ||
+      err.name === 'InvalidClientTokenId' ||
+      err.name === 'ExpiredTokenException' ||
+      err.name === 'SignatureDoesNotMatch';
 
     return {
       connected: false,
@@ -59,11 +84,12 @@ export async function checkDynamoConnection() {
       error: err.message,
       errorCode: err.name || 'DynamoDBError',
       scpDenial: isScp,
-      accountArn: 'arn:aws:iam::388371826642:user/antigravityadmin',
       remediation: isScp
-        ? 'AWS Organization SCP (policy: arn:aws:organizations::392038041738:policy/o-5w4vt99lt5/service_control_policy/p-652b6tph) has an explicit deny on DynamoDB actions. The AWS Organization admin must permit dynamodb:* for account 388371826642.'
+        ? 'An AWS Organization SCP explicitly denies DynamoDB actions. The AWS Organization admin must permit dynamodb:* for this account.'
+        : isInvalidCreds
+        ? 'AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY were rejected by AWS (UnrecognizedClientException). Rotate/replace IAM credentials (and add AWS_SESSION_TOKEN if using temporary STS keys).'
         : isAccessDenied
-        ? 'IAM user needs dynamodb permissions (ListTables, DescribeTable, PutItem, GetItem).'
+        ? 'IAM user lacks required dynamodb permissions (ListTables, DescribeTable, GetItem, PutItem, UpdateItem, DeleteItem).'
         : 'Check AWS region and network connectivity.',
     };
   }

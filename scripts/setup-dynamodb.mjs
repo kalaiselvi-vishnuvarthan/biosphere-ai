@@ -1,44 +1,97 @@
-import { DynamoDBClient, ListTablesCommand, CreateTableCommand, DescribeTableCommand } from '@aws-sdk/client-dynamodb';
+import { DynamoDBClient, ListTablesCommand, CreateTableCommand } from '@aws-sdk/client-dynamodb';
 import dotenv from 'dotenv';
+import { cleanEnvValue, getSafeAwsCredentials } from '../server/envConfig.mjs';
 dotenv.config();
 
-const region = process.env.AWS_REGION || 'us-east-1';
+const region = cleanEnvValue(process.env.AWS_REGION) || 'us-east-1';
+const awsCredState = getSafeAwsCredentials();
 
 const clientConfig = { region };
-if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
-  clientConfig.credentials = {
-    accessKeyId: process.env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY,
-  };
+if (awsCredState.configured && awsCredState.credentials) {
+  clientConfig.credentials = awsCredState.credentials;
 }
 
 const client = new DynamoDBClient(clientConfig);
 
+const withChatTables = process.argv.includes('--with-chat');
+
 const requiredTables = [
   {
-    TableName: process.env.DYNAMODB_TABLE_USERS || 'BioSphere_Users',
+    TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_USERS) || 'BioSphere_Users',
     KeySchema: [{ AttributeName: 'userId', KeyType: 'HASH' }],
     AttributeDefinitions: [{ AttributeName: 'userId', AttributeType: 'S' }],
     BillingMode: 'PAY_PER_REQUEST',
   },
   {
-    TableName: process.env.DYNAMODB_TABLE_IDENTITIES || 'BioSphere_IdentityMappings',
+    TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_IDENTITIES) || 'BioSphere_IdentityMappings',
     KeySchema: [{ AttributeName: 'identityKey', KeyType: 'HASH' }],
     AttributeDefinitions: [{ AttributeName: 'identityKey', AttributeType: 'S' }],
     BillingMode: 'PAY_PER_REQUEST',
   },
   {
-    TableName: process.env.DYNAMODB_TABLE_VERIFICATIONS || 'BioSphere_VerificationCodes',
+    TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_VERIFICATIONS) || 'BioSphere_VerificationCodes',
     KeySchema: [{ AttributeName: 'identifier', KeyType: 'HASH' }],
     AttributeDefinitions: [{ AttributeName: 'identifier', AttributeType: 'S' }],
     BillingMode: 'PAY_PER_REQUEST',
   },
   {
-    TableName: process.env.DYNAMODB_TABLE_SESSIONS || 'BioSphere_Sessions',
+    TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_SESSIONS) || 'BioSphere_Sessions',
     KeySchema: [{ AttributeName: 'sessionId', KeyType: 'HASH' }],
     AttributeDefinitions: [{ AttributeName: 'sessionId', AttributeType: 'S' }],
     BillingMode: 'PAY_PER_REQUEST',
   },
+  ...(withChatTables
+    ? [
+        {
+          TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_CHAT_CONVERSATIONS) || 'BioSphere_ChatConversations',
+          KeySchema: [
+            { AttributeName: 'userId', KeyType: 'HASH' },
+            { AttributeName: 'conversationId', KeyType: 'RANGE' },
+          ],
+          AttributeDefinitions: [
+            { AttributeName: 'userId', AttributeType: 'S' },
+            { AttributeName: 'conversationId', AttributeType: 'S' },
+          ],
+          BillingMode: 'PAY_PER_REQUEST',
+        },
+        {
+          TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_CHAT_MESSAGES) || 'BioSphere_ChatMessages',
+          KeySchema: [
+            { AttributeName: 'conversationId', KeyType: 'HASH' },
+            { AttributeName: 'sortKey', KeyType: 'RANGE' },
+          ],
+          AttributeDefinitions: [
+            { AttributeName: 'conversationId', AttributeType: 'S' },
+            { AttributeName: 'sortKey', AttributeType: 'S' },
+          ],
+          BillingMode: 'PAY_PER_REQUEST',
+        },
+        {
+          TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_CHAT_FEEDBACK) || 'BioSphere_ChatFeedback',
+          KeySchema: [
+            { AttributeName: 'userId', KeyType: 'HASH' },
+            { AttributeName: 'feedbackId', KeyType: 'RANGE' },
+          ],
+          AttributeDefinitions: [
+            { AttributeName: 'userId', AttributeType: 'S' },
+            { AttributeName: 'feedbackId', AttributeType: 'S' },
+          ],
+          BillingMode: 'PAY_PER_REQUEST',
+        },
+        {
+          TableName: cleanEnvValue(process.env.DYNAMODB_TABLE_USAGE_EVENTS) || 'BioSphere_UsageEvents',
+          KeySchema: [
+            { AttributeName: 'userId', KeyType: 'HASH' },
+            { AttributeName: 'eventId', KeyType: 'RANGE' },
+          ],
+          AttributeDefinitions: [
+            { AttributeName: 'userId', AttributeType: 'S' },
+            { AttributeName: 'eventId', AttributeType: 'S' },
+          ],
+          BillingMode: 'PAY_PER_REQUEST',
+        },
+      ]
+    : []),
 ];
 
 async function setup() {

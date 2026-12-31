@@ -1,19 +1,14 @@
 import crypto from 'crypto';
 import { getShardConfig, getTursoClientForShard, calculateShardNumber } from './tursoClient.mjs';
+import { isTursoUrlConfigured } from './envConfig.mjs';
 
 let schemaPromise = null;
 let tursoUnavailableUntil = 0;
 
-function isPlaceholderUrl(url) {
-  if (!url || typeof url !== 'string') return true;
-  const trimmed = url.trim().toLowerCase();
-  return !trimmed || trimmed.includes('-example.') || trimmed.startsWith('your_');
-}
-
 function getAuthTursoClient() {
   if (Date.now() < tursoUnavailableUntil) return null;
   const cfg = getShardConfig(1);
-  if (!cfg.configured || isPlaceholderUrl(cfg.url) || !cfg.authToken || cfg.authToken.startsWith('your_')) {
+  if (!cfg.configured || !isTursoUrlConfigured(cfg.url, cfg.authToken)) {
     return null;
   }
   try {

@@ -13,15 +13,18 @@ import {
 import { OracleKnowledgeBaseContract, OracleInteractionLogsContract } from './oraclePlaceholders.mjs';
 
 import { checkAllTursoHealth } from './tursoClient.mjs';
+import { cleanEnvValue, isProductionRuntime, isTursoUrlConfigured } from './envConfig.mjs';
+import { getSession } from './authDynamo.mjs';
+import { extractSessionId } from './authRouter.mjs';
 
 export const apiRouter = express.Router();
 
 async function checkKnowledgeHealth() {
   const shards = await Promise.all(Array.from({ length: 10 }, async (_, i) => {
     const n = i + 1;
-    const url = (process.env[`K_${n}_DATABASE_URL`] || '').trim();
-    const authToken = (process.env[`K_${n}_AUTH_TOKEN`] || '').trim();
-    if (!url || !authToken || url.includes('-example.') || authToken.startsWith('your_')) {
+    const url = cleanEnvValue(process.env[`K_${n}_DATABASE_URL`]);
+    const authToken = cleanEnvValue(process.env[`K_${n}_AUTH_TOKEN`]);
+    if (!isTursoUrlConfigured(url, authToken)) {
       return { shardNumber: n, connected: false, status: 'NOT_CONFIGURED' };
     }
     let client;
@@ -55,19 +58,33 @@ apiRouter.get('/db/status', async (req, res) => {
     res.json({
       success: true,
       timestamp: new Date().toISOString(),
+      storageBackend: (cleanEnvValue(process.env.STORAGE_BACKEND) || 'auto').toLowerCase(),
       architecture: {
         database1_DynamoDB: {
           name: 'AWS DynamoDB',
           purpose: 'Application Backend (User Accounts, Permanent Shard Assignment, State, Rate Limiting)',
           region: dynamoStatus.region,
-          status: dynamoStatus.connected ? 'CONNECTED' : dynamoStatus.scpDenial ? 'SCP_RESTRICTED' : dynamoStatus.errorCode === 'UnrecognizedClientException' ? 'INVALID_CREDENTIALS' : 'CONNECTION_FAILED',
+          status: dynamoStatus.connected
+            ? 'CONNECTED'
+            : dynamoStatus.scpDenial
+              ? 'SCP_RESTRICTED'
+              : dynamoStatus.errorCode === 'MISSING_CREDENTIALS'
+                ? 'NOT_CONFIGURED'
+                : dynamoStatus.errorCode === 'UnrecognizedClientException'
+                  ? 'INVALID_CREDENTIALS'
+                  : 'CONNECTION_FAILED',
           connected: dynamoStatus.connected,
           tables: {
             usersTable: TABLE_USERS,
             progressTable: TABLE_PROGRESS,
             quizTable: TABLE_QUIZ,
           },
-          details: { connected: dynamoStatus.connected, errorCode: dynamoStatus.errorCode, scpDenial: Boolean(dynamoStatus.scpDenial) },
+          tablesStatus: dynamoStatus.tablesStatus || {},
+          details: {
+            connected: dynamoStatus.connected,
+            errorCode: dynamoStatus.errorCode || null,
+            scpDenial: Boolean(dynamoStatus.scpDenial),
+          },
         },
         database2_TursoBiologyKnowledge: {
           name: 'Turso (10 Knowledge Databases)',
@@ -102,7 +119,7 @@ apiRouter.get('/db/status', async (req, res) => {
  */
 apiRouter.post('/db/provision-tables', async (req, res) => {
   try {
-    if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    if (isProductionRuntime()) {
       return res.status(403).json({ success: false, error: 'Use the administrative database setup script.' });
     }
     const result = await ensureTables();
@@ -112,16 +129,35 @@ apiRouter.post('/db/provision-tables', async (req, res) => {
   }
 });
 
+async function verifyOptionalSessionOwnership(req, targetUserId) {
+  const sid = extractSessionId(req);
+  if (!sid || targetUserId === 'scholar-default') return { allowed: true };
+  try {
+    const sess = await getSession(sid);
+    if (!sess) return { allowed: false, status: 401, error: 'Invalid or expired session.' };
+    if (!sess.isGuest && sess.userId !== targetUserId) {
+      return { allowed: false, status: 403, error: 'Cannot access another user profile.' };
+    }
+    return { allowed: true };
+  } catch {
+    return { allowed: true };
+  }
+}
+
 /**
  * Get user profile
  */
 apiRouter.get('/user/profile/:userId', async (req, res) => {
   const { userId } = req.params;
+  const authCheck = await verifyOptionalSessionOwnership(req, userId);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ success: false, error: authCheck.error });
+  }
   try {
     const profile = await getDynamoUserProfile(userId);
     res.json({ success: true, profile });
   } catch (err) {
-    res.status(500).json({
+    res.status(503).json({
       success: false,
       error: err.message,
       errorCode: err.name,
@@ -134,11 +170,15 @@ apiRouter.get('/user/profile/:userId', async (req, res) => {
  */
 apiRouter.post('/user/profile', async (req, res) => {
   const profile = req.body;
-  if (!profile || !profile.id && !profile.userId) {
+  if (!profile || (!profile.id && !profile.userId)) {
     return res.status(400).json({ success: false, error: 'User ID is required.' });
   }
 
   const userId = profile.userId || profile.id;
+  const authCheck = await verifyOptionalSessionOwnership(req, userId);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ success: false, error: authCheck.error });
+  }
   const itemToSave = {
     ...profile,
     userId,
@@ -148,7 +188,7 @@ apiRouter.post('/user/profile', async (req, res) => {
     const saved = await saveDynamoUserProfile(itemToSave);
     res.json({ success: true, profile: saved });
   } catch (err) {
-    res.status(500).json({
+    res.status(503).json({
       success: false,
       error: err.message,
       errorCode: err.name,
@@ -164,12 +204,16 @@ apiRouter.post('/user/quiz-attempt', async (req, res) => {
   if (!userId || !attempt) {
     return res.status(400).json({ success: false, error: 'userId and attempt payload required.' });
   }
+  const authCheck = await verifyOptionalSessionOwnership(req, userId);
+  if (!authCheck.allowed) {
+    return res.status(authCheck.status).json({ success: false, error: authCheck.error });
+  }
 
   try {
     const recorded = await recordDynamoQuizAttempt(userId, attempt);
     res.json({ success: true, attempt: recorded });
   } catch (err) {
-    res.status(500).json({
+    res.status(503).json({
       success: false,
       error: err.message,
       errorCode: err.name,

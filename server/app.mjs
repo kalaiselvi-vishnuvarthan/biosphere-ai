@@ -11,7 +11,8 @@ import dotenv from 'dotenv';
 import { apiRouter } from './apiRouter.mjs';
 import { authRouter } from './authRouter.mjs';
 import { chatRouter } from './chatRouter.mjs';
-import { runAllTursoMigrations, checkAllTursoHealth } from './tursoClient.mjs';
+import { runAllTursoMigrations } from './tursoClient.mjs';
+import { cleanEnvValue, isProductionRuntime } from './envConfig.mjs';
 
 dotenv.config();
 
@@ -19,12 +20,15 @@ let initPromise = null;
 
 /**
  * Idempotent initialization hook for Turso shard migrations across both local Express
- * startup and Vercel serverless cold starts.
+ * startup and serverless cold starts.
  */
 export function ensureBackendInitialized() {
   if (!initPromise) {
     initPromise = (async () => {
       try {
+        if ((cleanEnvValue(process.env.STORAGE_BACKEND) || '').toLowerCase() === 'dynamodb') {
+          return true;
+        }
         await runAllTursoMigrations();
         return true;
       } catch (err) {
@@ -37,11 +41,31 @@ export function ensureBackendInitialized() {
 }
 
 export const app = express();
+app.set('trust proxy', 1);
 
-app.use(cors({
-  origin: true,
-  credentials: true,
-}));
+const allowedOrigins = cleanEnvValue(process.env.ALLOWED_ORIGINS)
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      const cleanOrigin = origin.replace(/\/+$/, '');
+      if (allowedOrigins.length > 0) {
+        if (allowedOrigins.includes(cleanOrigin)) return callback(null, true);
+        if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleanOrigin)) {
+          return callback(null, true);
+        }
+        return callback(new Error(`Origin ${origin} not allowed by CORS policy.`));
+      }
+      // Allow same-origin / dynamic preview URLs when explicit allowlist is unset
+      return callback(null, true);
+    },
+    credentials: true,
+  })
+);
 app.use(express.json());
 app.use(cookieParser());
 
@@ -56,12 +80,17 @@ app.use('/api/auth', authRouter);
 app.use('/api/chat', chatRouter);
 app.use('/api', apiRouter);
 
-// Health check endpoints (both root and /api for Vercel serverless parity)
+// Health check endpoints (both root and /api for Vercel serverless & Render parity)
 const healthHandler = (_req, res) => {
   res.json({
     status: 'ok',
     service: 'BioSphere AI Backend',
-    runtime: process.env.VERCEL ? 'vercel-serverless' : 'node-express',
+    runtime: process.env.VERCEL
+      ? 'vercel-serverless'
+      : process.env.RENDER
+        ? 'render-web-service'
+        : 'node-express',
+    environment: isProductionRuntime() ? 'production' : 'development',
     timestamp: new Date().toISOString(),
   });
 };

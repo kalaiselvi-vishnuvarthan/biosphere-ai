@@ -17,6 +17,7 @@ import dns from 'dns';
 try { dns.setDefaultResultOrder('ipv4first'); } catch (e) {}
 import { createClient } from '@libsql/client';
 import dotenv from 'dotenv';
+import { cleanEnvValue, isTursoUrlConfigured } from './envConfig.mjs';
 dotenv.config();
 
 export const TOTAL_SHARDS = 6;
@@ -55,13 +56,13 @@ export function getShardConfig(shardNumber) {
     throw new Error(`Invalid shard number: ${shardNumber}. Expected 1 through 6.`);
   }
 
-  const url = process.env[`TURSO_TRAINING_LOG_${num}_URL`];
-  const authToken = process.env[`TURSO_TRAINING_LOG_${num}_AUTH_TOKEN`];
+  const url = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_URL`]);
+  const authToken = cleanEnvValue(process.env[`TURSO_TRAINING_LOG_${num}_AUTH_TOKEN`]);
 
   return {
     shardNumber: num,
     shardName: `training-log-${num}`,
-    configured: Boolean(url && authToken),
+    configured: isTursoUrlConfigured(url, authToken),
     url: url || null,
     authToken: authToken || null,
   };
@@ -286,6 +287,11 @@ export async function runMigrationsForShard(shardNumber) {
 export async function runAllTursoMigrations() {
   const summary = {};
   for (const s of SHARD_NUMBERS) {
+    const config = getShardConfig(s);
+    if (!config.configured) {
+      summary[`shard_${s}`] = { success: false, skipped: true, error: 'NOT_CONFIGURED' };
+      continue;
+    }
     try {
       const res = await runMigrationsForShard(s);
       summary[`shard_${s}`] = { success: true, migrations: res };
@@ -314,7 +320,8 @@ export async function checkAllTursoHealth() {
         shardNumber: s,
         databaseName: `training-log-${s}`,
         connected: false,
-        error: 'Missing environment configuration in .env',
+        status: 'NOT_CONFIGURED',
+        error: 'Turso URL or auth token is missing or contains a placeholder value.',
       };
       health.allConnected = false;
       continue;
