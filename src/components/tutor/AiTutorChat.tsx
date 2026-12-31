@@ -3,6 +3,13 @@ import { aiTutorService, type AiStatusInfo, type ChatMessage } from '../../servi
 import { type LearningMode } from '../../services/visualisationCoordinator';
 import { chatHistoryService, type SavedConversationSummary } from '../../services/chatHistoryService';
 import { authService, type AuthState } from '../../services/authService';
+import {
+  formatChatSaveError,
+  getChatAccountKey,
+  isRegisteredChatAccount,
+  isStaleConversationError,
+  verifyConversationOwner,
+} from '../../utils/chatAccountIsolation';
 import { HUMAN_BIOLOGY_DISCIPLINES } from '../../data/humanBiologyCurriculum';
 import { ScientificMarkdown } from '../common/ScientificMarkdown';
 import {
@@ -196,6 +203,7 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedbackSubmitted, setFeedbackSubmitted] = useState<Record<string, 'positive' | 'negative'>>({});
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [chatSaveError, setChatSaveError] = useState<string | null>(null);
 
   // History Sidebar state
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -215,6 +223,10 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const accountKey = getChatAccountKey(authState);
+  const isRegisteredUser = isRegisteredChatAccount(authState);
+  const activeAccountUserId = authState.user?.userId || null;
+  const activeAccountKeyRef = useRef<string>(accountKey);
   const [aiStatus, setAiStatus] = useState<AiStatusInfo>(() => aiTutorService.getStatusInfo());
 
   useEffect(() => {
@@ -247,10 +259,29 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
     }
   }, [initialDisciplineId]);
 
-  // Load chat history from Turso Database 3
+  // Isolate and reset all account-specific chat state on login, logout, guest switch, or account switch
+  useEffect(() => {
+    activeAccountKeyRef.current = accountKey;
+    setCurrentConversationId(null);
+    setCurrentConversationTitle('');
+    setMessages([]);
+    setInputQuery('');
+    setHistoryList([]);
+    setHistoryError(null);
+    setChatSaveError(null);
+    setFeedbackSubmitted({});
+    setHistorySearch('');
+    setDeleteConfirmId(null);
+    setRenameModalId(null);
+  }, [accountKey]);
+
+  // Load chat history from Turso Database 3 for the active account
   const loadHistory = useCallback(async () => {
-    if (!authState.isAuthenticated || authState.isGuest) {
+    const requestKey = accountKey;
+    const expectedUserId = activeAccountUserId;
+    if (!isRegisteredUser) {
       setHistoryList([]);
+      setHistoryError(null);
       setLoadingHistory(false);
       return;
     }
@@ -259,14 +290,18 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
     setHistoryError(null);
     try {
       const convs = await chatHistoryService.listConversations();
-      setHistoryList(convs);
+      if (activeAccountKeyRef.current !== requestKey) return;
+      setHistoryList(convs.filter(c => verifyConversationOwner(c, expectedUserId)));
     } catch (err: any) {
+      if (activeAccountKeyRef.current !== requestKey) return;
       console.warn('[AiTutorChat] Could not load chat history:', err.message);
       setHistoryError(err.message || 'Unable to load chat history. Please verify connection and retry.');
     } finally {
-      setLoadingHistory(false);
+      if (activeAccountKeyRef.current === requestKey) {
+        setLoadingHistory(false);
+      }
     }
-  }, [authState.isAuthenticated, authState.isGuest]);
+  }, [accountKey, isRegisteredUser, activeAccountUserId]);
 
   useEffect(() => {
     loadHistory();
@@ -286,17 +321,22 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
     setCurrentConversationTitle('');
     setMessages([]);
     setInputQuery('');
+    setChatSaveError(null);
     showToast('Started new conversation');
   };
 
   // Resume previous conversation from Turso Database 3
   const handleSelectConversation = async (convId: string) => {
     if (convId === currentConversationId) return;
+    const requestKey = accountKey;
+    const expectedUserId = authState.user?.userId;
 
     setLoading(true);
+    setChatSaveError(null);
     try {
       const result = await chatHistoryService.getConversation(convId);
-      if (result) {
+      if (activeAccountKeyRef.current !== requestKey) return;
+      if (result && verifyConversationOwner(result.conversation, expectedUserId)) {
         setCurrentConversationId(result.conversation.conversationId);
         setCurrentConversationTitle(result.conversation.title);
 
@@ -315,12 +355,18 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
 
         setMessages(loadedMessages);
         setTimeout(() => scrollToBottom('auto'), 50);
+      } else if (result === null) {
+        setCurrentConversationId(null);
+        showToast('Conversation was not found for this account.');
       }
     } catch (err: any) {
+      if (activeAccountKeyRef.current !== requestKey) return;
       console.error('[AiTutorChat] Failed to load conversation:', err);
       showToast(`Error restoring conversation: ${err.message}`);
     } finally {
-      setLoading(false);
+      if (activeAccountKeyRef.current === requestKey) {
+        setLoading(false);
+      }
     }
   };
 
@@ -386,15 +432,18 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
       contextTag: currentPersona.shortName,
     };
 
+    const requestKey = accountKey;
+    const expectedUserId = authState.user?.userId;
     setMessages(prev => [...prev, userMsg]);
     if (!textToSend) setInputQuery('');
+    setChatSaveError(null);
     setLoading(true);
     setTimeout(() => scrollToBottom('smooth'), 40);
 
     let activeConvId = currentConversationId;
 
     // Persist user query to Turso Database 3
-    if (authState.isAuthenticated && !authState.isGuest) {
+    if (isRegisteredChatAccount(authState)) {
       try {
         if (!activeConvId) {
           const newTitle = query.slice(0, 48).replace(/[\r\n]+/g, ' ').trim();
@@ -410,22 +459,25 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
               },
             },
           });
-          activeConvId = createdConv.conversationId;
-          setCurrentConversationId(activeConvId);
-          setCurrentConversationTitle(newTitle);
+          if (activeAccountKeyRef.current !== requestKey) return;
+          if (verifyConversationOwner(createdConv, expectedUserId)) {
+            activeConvId = createdConv.conversationId;
+            setCurrentConversationId(activeConvId);
+            setCurrentConversationTitle(newTitle);
 
-          // Optimistically add to sidebar history
-          setHistoryList(prev => [
-            {
-              conversationId: createdConv.conversationId,
-              userId: createdConv.userId,
-              title: createdConv.title,
-              createdAt: createdConv.createdAt,
-              updatedAt: createdConv.updatedAt,
-              lastMessagePreview: createdConv.lastMessagePreview,
-            },
-            ...prev.filter(c => c.conversationId !== createdConv.conversationId),
-          ]);
+            // Optimistically add to sidebar history
+            setHistoryList(prev => [
+              {
+                conversationId: createdConv.conversationId,
+                userId: createdConv.userId,
+                title: createdConv.title,
+                createdAt: createdConv.createdAt,
+                updatedAt: createdConv.updatedAt,
+                lastMessagePreview: createdConv.lastMessagePreview,
+              },
+              ...prev.filter(c => c.conversationId !== createdConv.conversationId),
+            ]);
+          }
         } else {
           await chatHistoryService.appendMessage(activeConvId, {
             messageId: userMessageId,
@@ -438,6 +490,17 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
           });
         }
       } catch (dbErr: any) {
+        if (activeAccountKeyRef.current !== requestKey) return;
+        const stale = isStaleConversationError(dbErr);
+        if (stale) {
+          activeConvId = null;
+          setCurrentConversationId(null);
+          setCurrentConversationTitle('');
+          void loadHistory();
+        }
+        const errMsg = formatChatSaveError(dbErr, stale);
+        setChatSaveError(errMsg);
+        showToast(errMsg);
         console.warn('[AiTutorChat] Could not persist user message to Database 3:', dbErr.message);
       }
     }
@@ -458,11 +521,13 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
         history: priorHistory,
       });
 
+      if (activeAccountKeyRef.current !== requestKey) return;
+
       setMessages(prev => [...prev, tutorReply]);
       setTimeout(() => scrollToBottom('smooth'), 50);
 
       // Persist assistant message to Database 3
-      if (authState.isAuthenticated && !authState.isGuest && activeConvId) {
+      if (isRegisteredChatAccount(authState) && activeConvId) {
         try {
           await chatHistoryService.appendMessage(activeConvId, {
             messageId: tutorReply.id,
@@ -479,16 +544,31 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
           });
 
           // Refresh history so active conversation sits at top
-          loadHistory();
+          if (activeAccountKeyRef.current === requestKey) {
+            loadHistory();
+          }
         } catch (dbErr: any) {
+          if (activeAccountKeyRef.current !== requestKey) return;
+          const stale = isStaleConversationError(dbErr);
+          if (stale) {
+            setCurrentConversationId(null);
+            setCurrentConversationTitle('');
+            void loadHistory();
+          }
+          const errMsg = formatChatSaveError(dbErr, stale);
+          setChatSaveError(errMsg);
+          showToast(errMsg);
           console.warn('[AiTutorChat] Could not persist assistant message to Database 3:', dbErr.message);
         }
       }
     } catch (err: any) {
+      if (activeAccountKeyRef.current !== requestKey) return;
       console.error('Error sending query to AI Tutor:', err);
       showToast(err?.message || 'Error communicating with AI service. Please retry.');
     } finally {
-      setLoading(false);
+      if (activeAccountKeyRef.current === requestKey) {
+        setLoading(false);
+      }
     }
   };
 
@@ -1173,6 +1253,26 @@ export const AiTutorChat: React.FC<AiTutorChatProps> = ({
             </button>
           ))}
         </div>
+
+        {chatSaveError && (
+          <div
+            role="alert"
+            className="mx-3 mt-2 px-3 py-2 rounded-lg bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs flex items-center justify-between gap-2 shrink-0"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+              <span className="truncate sm:whitespace-normal">{chatSaveError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setChatSaveError(null)}
+              className="text-rose-300 hover:text-white shrink-0"
+              aria-label="Dismiss save warning"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Message Composer Bar with Multiline Textarea */}
         <footer className="p-3 sm:p-4 bg-[#070B14] border-t border-white/[0.08] shrink-0">

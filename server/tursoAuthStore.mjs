@@ -20,9 +20,9 @@ function getAuthTursoClient() {
 }
 
 function markTursoFailure(err) {
-  tursoUnavailableUntil = Date.now() + 60000;
+  tursoUnavailableUntil = 0;
   schemaPromise = null;
-  console.warn(`[BioSphere AI TursoAuth] Turso auth fallback unavailable (${err?.message || 'error'}). Falling back cleanly.`);
+  console.warn(`[BioSphere AI TursoAuth] Turso auth call failed (${err?.message || 'error'}). Next request will reconnect.`);
 }
 
 async function ensureAuthSchema(client) {

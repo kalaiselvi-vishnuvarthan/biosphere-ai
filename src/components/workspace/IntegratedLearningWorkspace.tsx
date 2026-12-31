@@ -14,6 +14,13 @@ import {
 import { aiTutorService, type ChatMessage } from '../../services/aiTutor';
 import { chatHistoryService, type SavedConversationSummary } from '../../services/chatHistoryService';
 import { authService, type AuthState } from '../../services/authService';
+import {
+  formatChatSaveError,
+  getChatAccountKey,
+  isRegisteredChatAccount,
+  isStaleConversationError,
+  verifyConversationOwner,
+} from '../../utils/chatAccountIsolation';
 import { ScientificMarkdown } from '../common/ScientificMarkdown';
 import {
   PanelRightClose,
@@ -28,7 +35,8 @@ import {
   CheckCircle2,
   ArrowRight,
   LogIn,
-  Box
+  Box,
+  AlertTriangle
 } from 'lucide-react';
 
 interface IntegratedLearningWorkspaceProps {
@@ -149,11 +157,16 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
   const [historyList, setHistoryList] = useState<SavedConversationSummary[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [chatSaveError, setChatSaveError] = useState<string | null>(null);
   const [mcqSelections, setMcqSelections] = useState<Record<string, number>>({});
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const accountKey = getChatAccountKey(authState);
+  const isRegisteredUser = isRegisteredChatAccount(authState);
+  const activeAccountUserId = authState.user?.userId || null;
+  const activeAccountKeyRef = useRef<string>(accountKey);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -164,19 +177,41 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
     messagesEndRef.current?.scrollIntoView({ behavior });
   }, []);
 
+  // Reset account-specific chat state on account switch, login, logout, or guest change
+  useEffect(() => {
+    activeAccountKeyRef.current = accountKey;
+    setCurrentConversationId(null);
+    setMessages([]);
+    setInputQuery('');
+    setHistoryList([]);
+    setHistoryOpen(false);
+    setChatSaveError(null);
+    setMcqSelections({});
+  }, [accountKey]);
+
   // Load chat history from Turso Database 3
   const loadHistory = useCallback(async () => {
-    if (!authState.isAuthenticated || authState.isGuest) return;
+    const requestKey = accountKey;
+    const expectedUserId = activeAccountUserId;
+    if (!isRegisteredUser) {
+      setHistoryList([]);
+      setLoadingHistory(false);
+      return;
+    }
     setLoadingHistory(true);
     try {
       const convs = await chatHistoryService.listConversations();
-      setHistoryList(convs);
+      if (activeAccountKeyRef.current !== requestKey) return;
+      setHistoryList(convs.filter(c => verifyConversationOwner(c, expectedUserId)));
     } catch (err: any) {
+      if (activeAccountKeyRef.current !== requestKey) return;
       console.warn('[IntegratedWorkspace] History load failed:', err.message);
     } finally {
-      setLoadingHistory(false);
+      if (activeAccountKeyRef.current === requestKey) {
+        setLoadingHistory(false);
+      }
     }
-  }, [authState.isAuthenticated, authState.isGuest]);
+  }, [accountKey, isRegisteredUser, activeAccountUserId]);
 
   useEffect(() => {
     loadHistory();
@@ -390,15 +425,18 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
       learningMode
     };
 
+    const requestKey = accountKey;
+    const expectedUserId = authState.user?.userId;
     setMessages(prev => [...prev, userMsg]);
     if (!textToSend) setInputQuery('');
+    setChatSaveError(null);
     setLoading(true);
     setTimeout(() => scrollToBottom('smooth'), 40);
 
     let activeConvId = currentConversationId;
 
     // Persist user query to Turso Database 3
-    if (authState.isAuthenticated && !authState.isGuest) {
+    if (isRegisteredChatAccount(authState)) {
       try {
         if (!activeConvId) {
           const newTitle = query.slice(0, 48).replace(/[\r\n]+/g, ' ').trim();
@@ -411,19 +449,22 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
               metadata: { learningMode }
             }
           });
-          activeConvId = createdConv.conversationId;
-          setCurrentConversationId(activeConvId);
-          setHistoryList(prev => [
-            {
-              conversationId: createdConv.conversationId,
-              userId: createdConv.userId,
-              title: createdConv.title,
-              createdAt: createdConv.createdAt,
-              updatedAt: createdConv.updatedAt,
-              lastMessagePreview: createdConv.lastMessagePreview
-            },
-            ...prev
-          ]);
+          if (activeAccountKeyRef.current !== requestKey) return;
+          if (verifyConversationOwner(createdConv, expectedUserId)) {
+            activeConvId = createdConv.conversationId;
+            setCurrentConversationId(activeConvId);
+            setHistoryList(prev => [
+              {
+                conversationId: createdConv.conversationId,
+                userId: createdConv.userId,
+                title: createdConv.title,
+                createdAt: createdConv.createdAt,
+                updatedAt: createdConv.updatedAt,
+                lastMessagePreview: createdConv.lastMessagePreview
+              },
+              ...prev.filter(c => c.conversationId !== createdConv.conversationId)
+            ]);
+          }
         } else {
           await chatHistoryService.appendMessage(activeConvId, {
             messageId: userMessageId,
@@ -433,6 +474,16 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
           });
         }
       } catch (dbErr: any) {
+        if (activeAccountKeyRef.current !== requestKey) return;
+        const stale = isStaleConversationError(dbErr);
+        if (stale) {
+          activeConvId = null;
+          setCurrentConversationId(null);
+          void loadHistory();
+        }
+        const errMsg = formatChatSaveError(dbErr, stale);
+        setChatSaveError(errMsg);
+        showToast(errMsg);
         console.warn('[IntegratedWorkspace] Could not persist message:', dbErr.message);
       }
     }
@@ -459,6 +510,8 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
         history: priorHistory
       });
 
+      if (activeAccountKeyRef.current !== requestKey) return;
+
       setMessages(prev => [...prev, tutorReply]);
       setTimeout(() => scrollToBottom('smooth'), 50);
 
@@ -468,7 +521,7 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
       }
 
       // Persist assistant message to Database 3
-      if (authState.isAuthenticated && !authState.isGuest && activeConvId) {
+      if (isRegisteredChatAccount(authState) && activeConvId) {
         try {
           await chatHistoryService.appendMessage(activeConvId, {
             messageId: tutorReply.id,
@@ -480,15 +533,30 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
               isVerifiedKnowledge: tutorReply.isVerifiedKnowledge
             }
           });
+          if (activeAccountKeyRef.current === requestKey) {
+            loadHistory();
+          }
         } catch (dbErr: any) {
+          if (activeAccountKeyRef.current !== requestKey) return;
+          const stale = isStaleConversationError(dbErr);
+          if (stale) {
+            setCurrentConversationId(null);
+            void loadHistory();
+          }
+          const errMsg = formatChatSaveError(dbErr, stale);
+          setChatSaveError(errMsg);
+          showToast(errMsg);
           console.warn('[IntegratedWorkspace] Assistant persistence error:', dbErr.message);
         }
       }
     } catch (err: any) {
+      if (activeAccountKeyRef.current !== requestKey) return;
       console.error('[IntegratedWorkspace] Query error:', err);
       showToast(`Error: ${err.message}`);
     } finally {
-      setLoading(false);
+      if (activeAccountKeyRef.current === requestKey) {
+        setLoading(false);
+      }
     }
   };
 
@@ -497,16 +565,21 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
     setCurrentConversationId(null);
     setMessages([]);
     setInputQuery('');
+    setChatSaveError(null);
     showToast('Started new conversation');
   };
 
   // Resume previous conversation
   const handleSelectConversation = async (convId: string) => {
     if (convId === currentConversationId) return;
+    const requestKey = accountKey;
+    const expectedUserId = authState.user?.userId;
     setLoading(true);
+    setChatSaveError(null);
     try {
       const result = await chatHistoryService.getConversation(convId);
-      if (result) {
+      if (activeAccountKeyRef.current !== requestKey) return;
+      if (result && verifyConversationOwner(result.conversation, expectedUserId)) {
         setCurrentConversationId(result.conversation.conversationId);
         const loaded: ChatMessage[] = result.messages.map(m => ({
           id: m.messageId,
@@ -519,11 +592,17 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
         setMessages(loaded);
         setHistoryOpen(false);
         setTimeout(() => scrollToBottom('auto'), 50);
+      } else if (result === null) {
+        setCurrentConversationId(null);
+        showToast('Conversation was not found for this account.');
       }
     } catch (err: any) {
+      if (activeAccountKeyRef.current !== requestKey) return;
       showToast(`Error loading chat: ${err.message}`);
     } finally {
-      setLoading(false);
+      if (activeAccountKeyRef.current === requestKey) {
+        setLoading(false);
+      }
     }
   };
 
@@ -992,6 +1071,26 @@ export const IntegratedLearningWorkspace: React.FC<IntegratedLearningWorkspacePr
             )}
             <div ref={messagesEndRef} />
           </div>
+
+          {chatSaveError && (
+            <div
+              role="alert"
+              className="mx-3 mt-1 px-2.5 py-1.5 rounded-lg bg-rose-950/70 border border-rose-500/40 text-rose-200 text-[11px] flex items-center justify-between gap-2 shrink-0"
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span className="truncate sm:whitespace-normal">{chatSaveError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setChatSaveError(null)}
+                className="text-rose-300 hover:text-white shrink-0"
+                aria-label="Dismiss save warning"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
 
           {/* Composer Input Area */}
           <div className="p-3 bg-[#070B14] border-t border-white/[0.08] shrink-0">

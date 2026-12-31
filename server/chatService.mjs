@@ -273,6 +273,14 @@ export async function recordFeedback(userId, shardNumber, { feedbackId, conversa
   }
 
   const client = getTursoClientForShard(shardNumber);
+  const convRes = await client.execute({
+    sql: `SELECT conversation_id FROM conversations WHERE conversation_id = ? AND user_id = ? AND is_deleted = 0;`,
+    args: [conversationId, userId],
+  });
+  if (convRes.rows.length === 0) {
+    throw new Error('Conversation not found or access denied.');
+  }
+
   const fbId = feedbackId || `fb_${crypto.randomUUID()}`;
   const now = new Date().toISOString();
   const rateVal = String(rating || 'positive');

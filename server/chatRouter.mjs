@@ -148,7 +148,7 @@ chatRouter.get('/status', async (req, res) => {
       aiEngine: aiStatus,
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.message.includes('not found') ? 404 : 500).json({ success: false, error: err.message });
   }
 });
 
@@ -343,7 +343,7 @@ chatRouter.post('/feedback', requireAuth, async (req, res) => {
       feedback: record,
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.message.includes('not found') ? 404 : 500).json({ success: false, error: err.message });
   }
 });
 
@@ -375,6 +375,6 @@ chatRouter.post('/usage', requireAuth, async (req, res) => {
       event: record,
     });
   } catch (err) {
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.message.includes('not found') ? 404 : 500).json({ success: false, error: err.message });
   }
 });

@@ -98,7 +98,9 @@ class ChatHistoryService {
         throw parseErr;
       });
       if (!res.ok) {
-        throw new Error(data.error || `Failed to load conversation (status ${res.status})`);
+        const errorObj: any = new Error(data.error || `Failed to load conversation (status ${res.status})`);
+        errorObj.status = res.status;
+        throw errorObj;
       }
 
       return {
@@ -136,7 +138,9 @@ class ChatHistoryService {
       throw parseErr;
     });
     if (!res.ok) {
-      throw new Error(data.error || 'Failed to create conversation on database');
+      const errorObj: any = new Error(data.error || 'Failed to create conversation on database');
+      errorObj.status = res.status;
+      throw errorObj;
     }
 
     return data.conversation;
@@ -151,6 +155,11 @@ class ChatHistoryService {
     content: string;
     metadata?: any;
   }): Promise<SavedMessage> {
+    if (!conversationId || !conversationId.trim()) {
+      const errorObj: any = new Error('Conversation ID is required before appending a message.');
+      errorObj.status = 400;
+      throw errorObj;
+    }
     const endpoint = `/api/chat/conversations/${encodeURIComponent(conversationId)}/messages`;
     const res = await fetch(apiUrl(endpoint), {
       method: 'POST',
@@ -164,7 +173,9 @@ class ChatHistoryService {
       throw parseErr;
     });
     if (!res.ok) {
-      throw new Error(data.error || 'Failed to append message');
+      const errorObj: any = new Error(data.error || `Failed to append message (status ${res.status})`);
+      errorObj.status = res.status;
+      throw errorObj;
     }
 
     return data.message;
@@ -187,7 +198,9 @@ class ChatHistoryService {
       throw parseErr;
     });
     if (!res.ok) {
-      throw new Error(data.error || 'Failed to update conversation title');
+      const errorObj: any = new Error(data.error || 'Failed to update conversation title');
+      errorObj.status = res.status;
+      throw errorObj;
     }
 
     return data.conversation;
@@ -206,7 +219,9 @@ class ChatHistoryService {
 
     if (!res.ok) {
       const err = await parseJsonResponse<any>(res, endpoint).catch(() => ({}));
-      throw new Error(err.error || 'Failed to delete conversation');
+      const errorObj: any = new Error(err.error || 'Failed to delete conversation');
+      errorObj.status = res.status;
+      throw errorObj;
     }
 
     return true;
