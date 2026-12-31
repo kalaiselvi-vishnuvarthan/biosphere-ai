@@ -78,24 +78,31 @@ async function run() {
           (err) => err?.code === 'CONFIG_MISSING_API_KEY' && err?.statusCode === 503
         );
       } finally {
-        process.env.GEMINI_API_KEY = prevKey;
-        process.env.GOOGLE_API_KEY = prevGoogle;
+        if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+        else process.env.GEMINI_API_KEY = prevKey;
+        if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
+        else process.env.GOOGLE_API_KEY = prevGoogle;
       }
     });
 
     await test('aiService prioritizes active Gemini models ahead of deprecated models', () => {
       const prevPrimary = scientificAiService.primaryModel;
       const prevFallback = scientificAiService.fallbackModel;
+      const prevExtra = process.env.GEMINI_FALLBACK_MODELS;
       try {
         scientificAiService.primaryModel = 'gemini-1.5-flash';
-        scientificAiService.fallbackModel = 'gemini-2.5-flash';
+        scientificAiService.fallbackModel = 'gemini-3.5-flash-lite';
+        process.env.GEMINI_FALLBACK_MODELS = 'gemini-2.0-flash';
         const candidates = scientificAiService.getCandidateModels();
-        assert.ok(candidates.indexOf('gemini-2.5-flash') < candidates.indexOf('gemini-1.5-flash'));
-        assert.ok(candidates.includes('gemini-2.5-flash-lite'));
+        assert.ok(candidates.indexOf('gemini-3.5-flash-lite') < candidates.indexOf('gemini-1.5-flash'));
+        assert.ok(candidates.includes('gemini-2.0-flash'));
+        assert.ok(candidates.indexOf('gemini-3.8-flash') < candidates.indexOf('gemini-2.0-flash'));
         assert.ok(candidates.includes('gemini-flash-latest'));
       } finally {
         scientificAiService.primaryModel = prevPrimary;
         scientificAiService.fallbackModel = prevFallback;
+        if (prevExtra === undefined) delete process.env.GEMINI_FALLBACK_MODELS;
+        else process.env.GEMINI_FALLBACK_MODELS = prevExtra;
       }
     });
 
@@ -178,18 +185,38 @@ async function run() {
         assert.equal(JSON.stringify(dbJson).includes('388371826642'), false);
       });
 
-      await test('POST /api/chat/ask returns HTTP 503 CONFIG_MISSING_API_KEY JSON without crashing', async () => {
-        const res = await fetch(`${baseUrl}/api/chat/ask`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ query: 'Explain nephron filtration' }),
-        });
-        const data = await res.json();
-        if (!scientificAiService.isGenAiConfigured()) {
-          assert.equal(res.status, 503);
-          assert.equal(data.errorCode, 'CONFIG_MISSING_API_KEY');
-        } else {
-          assert.equal(res.status, 200);
+      await test('POST /api/chat/ask returns HTTP 503 CONFIG_MISSING_API_KEY without key and HTTP 200 when configured', async () => {
+        const prevKey = process.env.GEMINI_API_KEY;
+        const prevGoogle = process.env.GOOGLE_API_KEY;
+        try {
+          process.env.GEMINI_API_KEY = '';
+          process.env.GOOGLE_API_KEY = '';
+          const missingRes = await fetch(`${baseUrl}/api/chat/ask`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: 'Explain nephron filtration' }),
+          });
+          const missingData = await missingRes.json();
+          assert.equal(missingRes.status, 503);
+          assert.equal(missingData.errorCode, 'CONFIG_MISSING_API_KEY');
+        } finally {
+          if (prevKey === undefined) delete process.env.GEMINI_API_KEY;
+          else process.env.GEMINI_API_KEY = prevKey;
+          if (prevGoogle === undefined) delete process.env.GOOGLE_API_KEY;
+          else process.env.GOOGLE_API_KEY = prevGoogle;
+        }
+
+        if (scientificAiService.isGenAiConfigured()) {
+          const liveRes = await fetch(`${baseUrl}/api/chat/ask`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query: 'Explain nephron filtration in 2 sentences.' }),
+          });
+          const liveData = await liveRes.json();
+          assert.equal(liveRes.status, 200);
+          assert.equal(liveData.success, true);
+          assert.equal(liveData.isDemoFallback, false);
+          assert.ok(typeof liveData.text === 'string' && liveData.text.length > 20);
         }
       });
 

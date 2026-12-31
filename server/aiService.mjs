@@ -21,10 +21,11 @@ import { cleanEnvValue, getConfiguredSecret } from './envConfig.mjs';
 dotenv.config();
 
 const BUILTIN_FALLBACK_MODELS = [
-  'gemini-2.5-flash',
-  'gemini-2.5-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+  'gemini-3.5-flash',
   'gemini-flash-latest',
-  'gemini-2.0-flash',
 ];
 
 const DEPRECATED_OR_RETIRED_MODELS = new Set([
@@ -33,12 +34,15 @@ const DEPRECATED_OR_RETIRED_MODELS = new Set([
   'gemini-1.5-pro',
   'gemini-1.5-flash',
   'gemini-1.5-flash-8b',
+  'gemini-2.0-flash',
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
 ]);
 
 class ScientificAiService {
   constructor() {
-    this.primaryModel = cleanEnvValue(process.env.GEMINI_MODEL) || 'gemini-2.5-flash';
-    this.fallbackModel = cleanEnvValue(process.env.GEMINI_FALLBACK_MODEL) || 'gemini-2.5-flash-lite';
+    this.primaryModel = cleanEnvValue(process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite';
+    this.fallbackModel = cleanEnvValue(process.env.GEMINI_FALLBACK_MODEL) || 'gemini-3.8-flash';
   }
 
   /**
@@ -47,8 +51,8 @@ class ScientificAiService {
    * Moves known retired/legacy models behind current supported models automatically.
    */
   getCandidateModels() {
-    const primary = cleanEnvValue(this.primaryModel || process.env.GEMINI_MODEL) || 'gemini-2.5-flash';
-    const fallback = cleanEnvValue(this.fallbackModel || process.env.GEMINI_FALLBACK_MODEL) || 'gemini-2.5-flash-lite';
+    const primary = cleanEnvValue(this.primaryModel || process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite';
+    const fallback = cleanEnvValue(this.fallbackModel || process.env.GEMINI_FALLBACK_MODEL) || 'gemini-3.8-flash';
     const isSimulatedTest =
       primary.startsWith('models/simulated-') || fallback.startsWith('models/simulated-');
 
@@ -143,8 +147,8 @@ class ScientificAiService {
    * Diagnostic and status reporting
    */
   getStatus() {
-    const primary = cleanEnvValue(this.primaryModel || process.env.GEMINI_MODEL) || 'gemini-2.5-flash';
-    const fallback = cleanEnvValue(this.fallbackModel || process.env.GEMINI_FALLBACK_MODEL) || 'gemini-2.5-flash-lite';
+    const primary = cleanEnvValue(this.primaryModel || process.env.GEMINI_MODEL) || 'gemini-3.5-flash-lite';
+    const fallback = cleanEnvValue(this.fallbackModel || process.env.GEMINI_FALLBACK_MODEL) || 'gemini-3.8-flash';
     return {
       configured: this.isGenAiConfigured(),
       primaryModel: primary,
@@ -167,9 +171,6 @@ class ScientificAiService {
       const plan = resolveRegistryVisualization(context.lastOrganId, learningMode);
       if (plan) return plan;
     }
-
-    // Direct keyword search in query against approved registry items
-    const registryKeys = Object.keys(VISUALIZATION_REGISTRY);
 
     // Entity keyword map to registry keys
     const KEYWORD_MAP = [
